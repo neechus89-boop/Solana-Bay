@@ -124,7 +124,7 @@ export function ShopModal({ engine, shopType, title, onSwitchShop, onClose }: Sh
         {/* Header */}
         <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-3 sm:py-4 border-b border-zinc-800">
           <div className="min-w-0">
-            <h2 className="font-display text-lg sm:text-xl font-bold text-zinc-100 truncate">{title}</h2>
+            <h2 className="font-gta text-2xl sm:text-3xl tracking-wider text-white truncate leading-none">{title}</h2>
             <div className="mt-0.5 flex flex-wrap items-center gap-3 text-xs font-mono-tabular">
               <span className="text-emerald-400">Cash: ${wallet.toLocaleString()}</span>
               <span className="text-zinc-600">·</span>
@@ -744,15 +744,43 @@ export function ShopModal({ engine, shopType, title, onSwitchShop, onClose }: Sh
             </div>
           )}
 
-          {/* RESTAURANT / COFFEE / NIGHTCLUB / CONVENIENCE / ELECTRONICS / SURPLUS / ARCADE */}
+          {/* RESTAURANT / COFFEE / NIGHTCLUB / CONVENIENCE / ELECTRONICS / SURPLUS / ARCADE / PHARMACY / BJP */}
           {(shopType === 'restaurant' ||
             shopType === 'coffee' ||
             shopType === 'nightclub' ||
             shopType === 'convenience' ||
             shopType === 'electronics' ||
             shopType === 'surplus' ||
-            shopType === 'arcade') && (
+            shopType === 'arcade' ||
+            shopType === 'pharmacy' ||
+            shopType === 'bjp') && (
             <div className="space-y-4">
+              {shopType === 'bjp' && (
+                <div className="rounded-lg border border-orange-500/50 bg-gradient-to-r from-orange-950/60 via-zinc-900/90 to-emerald-950/60 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-gta text-2xl tracking-wider text-orange-400 leading-none">
+                      BJP · KERALA MEGA EMPORIUM
+                    </div>
+                    <div className="text-xs text-zinc-200 mt-1">
+                      Official Kochi Avenue flagship — HIT Cockroach Repellent Spray, Kerala elixirs, Sadya meals, Munnar honey &amp; quantum cells.
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {shopType === 'pharmacy' && (
+                <div className="rounded-lg border border-emerald-500/45 bg-emerald-950/35 p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-gta text-xl tracking-wider text-emerald-300 leading-none">
+                      SOLANA GENERAL HOSPITAL PHARMACY · RX
+                    </div>
+                    <div className="text-xs text-zinc-300 mt-1">
+                      Dispensed directly by licensed pharmacists — clinical medkits, overheal serums &amp; adrenaline injectors apply immediately.
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {shopType === 'nightclub' && (
                 <div className="rounded-lg border border-fuchsia-500/40 bg-fuchsia-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-3">
@@ -778,42 +806,62 @@ export function ShopModal({ engine, shopType, title, onSwitchShop, onClose }: Sh
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {SHOP_ITEM_CATALOG.filter((item) => item.shop === shopType).map((item) => (
-                  <div
-                    key={item.id}
-                    className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-4 flex flex-col justify-between gap-3"
-                  >
-                    <div>
-                      <div className="flex items-baseline justify-between gap-2">
-                        <h3 className="font-display text-sm font-bold text-zinc-100">{item.name}</h3>
-                        <span className="font-mono-tabular text-sm font-semibold text-amber-400">
-                          ${item.price.toLocaleString()}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-zinc-400">{item.description}</p>
-                      <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-emerald-400 font-mono-tabular">
-                        {item.healthRestore && <span>+{item.healthRestore} Health</span>}
-                        {item.hungerRestore && <span>+{item.hungerRestore} Hunger</span>}
-                        {item.staminaRestore && <span>+{item.staminaRestore} Stamina</span>}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const res = engine.buyShopItem(item.id);
-                        setFeedback(res.message);
-                      }}
-                      className="w-full py-2 px-3 rounded-md bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-semibold transition-colors"
+                {SHOP_ITEM_CATALOG.filter((item) => item.shop === shopType).map((item) => {
+                  const isHitSpray = item.id === 'bjp_hit_spray';
+                  return (
+                    <div
+                      key={item.id}
+                      className={`rounded-lg border p-4 flex flex-col justify-between gap-3 ${
+                        isHitSpray
+                          ? 'border-red-500/60 bg-gradient-to-br from-red-950/45 via-zinc-900/85 to-zinc-900/85'
+                          : 'border-zinc-800 bg-zinc-900/70'
+                      }`}
                     >
-                      {shopType === 'restaurant' ||
-                      shopType === 'coffee' ||
-                      shopType === 'nightclub' ||
-                      shopType === 'arcade'
-                        ? 'Order & Enjoy Now'
-                        : 'Buy Item'}
-                    </button>
-                  </div>
-                ))}
+                      <div>
+                        <div className="flex items-baseline justify-between gap-2">
+                          <h3 className="font-display text-sm font-bold text-zinc-100 flex items-center gap-2">
+                            <span>{item.name}</span>
+                            {isHitSpray && (
+                              <span className="px-1.5 py-0.5 rounded bg-red-600 text-[9px] font-bold uppercase tracking-wider text-white">
+                                Anti-Pest Spray
+                              </span>
+                            )}
+                          </h3>
+                          <span className="font-mono-tabular text-sm font-semibold text-amber-400">
+                            ${item.price.toLocaleString()}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-zinc-400">{item.description}</p>
+                        <div className="mt-2 flex flex-wrap gap-3 text-[11px] text-emerald-400 font-mono-tabular">
+                          {item.healthRestore && <span>+{item.healthRestore} Health</span>}
+                          {item.hungerRestore && <span>+{item.hungerRestore} Hunger</span>}
+                          {item.staminaRestore && <span>+{item.staminaRestore} Stamina</span>}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = engine.buyShopItem(item.id);
+                          setFeedback(res.message);
+                        }}
+                        className={`w-full py-2 px-3 rounded-md text-xs font-semibold transition-colors ${
+                          isHitSpray
+                            ? 'bg-red-500 hover:bg-red-400 text-white'
+                            : 'bg-amber-500 hover:bg-amber-400 text-zinc-950'
+                        }`}
+                      >
+                        {isHitSpray
+                          ? 'Buy & Spray HIT ($40)'
+                          : shopType === 'restaurant' ||
+                            shopType === 'coffee' ||
+                            shopType === 'nightclub' ||
+                            shopType === 'arcade'
+                          ? 'Order & Enjoy Now'
+                          : 'Buy Item'}
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

@@ -3,8 +3,6 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
-import { CinematicPostPass } from './CinematicPostPass';
 import { createProceduralTextures, ProceduralTextureSet } from './textures';
 import { WorldManager } from './WorldManager';
 import { WeatherManager } from './WeatherManager';
@@ -19,8 +17,21 @@ import { MissionManager } from './MissionManager';
 import { AudioManager } from './AudioManager';
 import { VFXManager } from './VFXManager';
 import { PhysicsWorld } from './PhysicsWorld';
+import { KingKongManager } from './KingKongManager';
+import { GodzillaManager } from './GodzillaManager';
+import { RockDrakeManager } from './RockDrakeManager';
+import { DinoEntity, DinoManager } from './DinoManager';
 import { SaveManager } from './SaveManager';
+import { CinematicPostPass } from './CinematicPostPass';
+import { StreetReputationSystem } from './StreetReputationSystem';
+import { KeralaRegion } from './KeralaRegion';
+import { AvengersSystem } from './AvengersSystem';
+import { TitanArenaManager } from './TitanArenaManager';
+import { MultiplayerClient } from './MultiplayerClient';
+import { RemotePlayersManager } from './RemotePlayersManager';
 import {
+  AVENGERS_SUIT_CATALOG,
+  AvengersSuitId,
   CameraMode,
   DEFAULT_APPEARANCE,
   DEFAULT_STATS,
@@ -34,13 +45,19 @@ import {
   InteriorId,
   MinimapEntity,
   NPCDialogueState,
+  OUTFIT_CATALOG,
   PhoneCameraMode,
   PROPERTIES_CATALOG,
   PlayerAppearance,
+  ProtagonistId,
+  QuickLaunchPresetId,
   RadioStationId,
   SaveData,
+  SaveSlotSummary,
   ShopType,
   SocialPost,
+  SolanaGramPost,
+  StockSymbol,
   VEHICLE_CATALOG,
   WEAPON_CATALOG,
   WeatherType,
@@ -58,6 +75,12 @@ export interface EngineCallbacks {
   onTogglePhoneFold?: () => void;
   onToggleZen: () => void;
   onToggleEmotes: () => void;
+  onToggleTrunk?: () => void;
+  onAutoSocialPost?: (post: SolanaGramPost) => void;
+  onPlaySheruSong?: () => void;
+  onStopSheruSong?: () => void;
+  onToggleScoreboard?: () => void;
+  onMultiplayerChange?: () => void;
   onStateMutated: () => void;
 }
 
@@ -79,6 +102,15 @@ export class GameEngine {
   public readonly audio: AudioManager;
   public readonly vfx: VFXManager;
   public readonly physics: PhysicsWorld;
+  public readonly kingKong: KingKongManager;
+  public readonly godzilla: GodzillaManager;
+  public readonly rockDrake: RockDrakeManager;
+  public readonly dinos: DinoManager;
+  public readonly streetRep: StreetReputationSystem;
+  public readonly avengers: AvengersSystem;
+  public readonly titanArena: TitanArenaManager;
+  public readonly multiplayer: MultiplayerClient;
+  public readonly remotePlayers: RemotePlayersManager;
 
   public started = false;
   public paused = false;
@@ -88,10 +120,19 @@ export class GameEngine {
   public phoneZoom = 1;
   public insideInterior: InteriorId | null = null;
   public customWaypoint: { x: number; z: number; label: string } | null = null;
-  public discoveredDistricts = new Set<DistrictId>(['bistro_row']);
+  public discoveredDistricts = new Set<DistrictId>(['neon_boardwalk', 'bistro_row']);
+
+  // Dual Protagonist Relationship & Tactical Focus
+  public relationshipMeter = 68;
+  public focusMeter = 100;
+  public maxFocusCap = 100;
+  public focusActive = false;
+  public nearTrunkVehicleId: string | null = null;
+  private hitMarker: { color: 'white' | 'yellow' | 'red' | 'gold'; seq: number; timer: number } | null = null;
+  private hitMarkerSeq = 1;
 
   public settings: GameSettings = {
-    graphicsQuality: 'ultra',
+    graphicsQuality: 'high',
     lowPerformanceMode: false,
     audio: { master: 0.7, music: 0.45, sfx: 0.8, ambience: 0.5 },
     mouseSensitivity: 1.0,
@@ -101,10 +142,6 @@ export class GameEngine {
   private container: HTMLElement;
   private textures: ProceduralTextureSet;
   private callbacks: EngineCallbacks;
-  private composer: EffectComposer | null = null;
-  private postPass: CinematicPostPass | null = null;
-  private smaaPass: SMAAPass | null = null;
-  private _dofTarget = new THREE.Vector3();
   private clock = new THREE.Clock();
   private frameId = 0;
   private destroyed = false;
@@ -119,6 +156,8 @@ export class GameEngine {
     crouch: false,
     aim: false,
     fire: false,
+    webSwing: false,
+    webZip: false,
   };
 
   private isPointerLocked = false;
@@ -152,6 +191,33 @@ export class GameEngine {
   private fpsSamples = 0;
   private fpsTimer = 0;
   private measuredFps = 60;
+  private targetBaseDpr = 1.35;
+  private adaptiveDprScale = 1.0;
+  private lowFpsStreak = 0;
+  private dprCooldown = 0;
+
+  // Pre-allocated zero-GC Aggressive Frustum Culling scratch objects
+  private _frustum = new THREE.Frustum();
+  private _projScreenMatrix = new THREE.Matrix4();
+  private _kongPerchPos = new THREE.Vector3();
+  private _kongExitPos = new THREE.Vector3();
+  private _godzillaPerchPos = new THREE.Vector3();
+  private _godzillaExitPos = new THREE.Vector3();
+  private _drakePerchPos = new THREE.Vector3();
+  private _drakeExitPos = new THREE.Vector3();
+  private _dinoPerchPos = new THREE.Vector3();
+  private _dinoExitPos = new THREE.Vector3();
+  private _muzzleOrigin = new THREE.Vector3();
+
+  // Ultra-Clean Zero-Blur Daylight Composer (Bloom DISABLED for razor-sharp 60FPS!)
+  private composer: EffectComposer | null = null;
+  private composerTarget: THREE.WebGLRenderTarget | null = null;
+  private postPass: CinematicPostPass | null = null;
+  private focusVisual = 0;
+  private bumpCooldown = 0;
+  private autoPostCooldown = 0;
+  private crateClaimCooldown = 0;
+  private witnessCamera = new THREE.PerspectiveCamera(58, 4 / 3, 0.25, 420);
 
   private boundKeyDown: (e: KeyboardEvent) => void;
   private boundKeyUp: (e: KeyboardEvent) => void;
@@ -190,21 +256,24 @@ export class GameEngine {
     })();
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isMobileDevice,
       powerPreference: 'high-performance',
+      stencil: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.96;
+    this.renderer.toneMappingExposure = 1.0;
+    // Crisp native DPR capped for consistent 60 FPS across desktop & mobile without thermal throttle
     const initPr = this.isSoftwareGl
       ? 1
       : this.isMobileDevice
-      ? Math.min(window.devicePixelRatio, 1.15)
-      : Math.min(window.devicePixelRatio, 1.5);
+      ? Math.min(window.devicePixelRatio, 1.05)
+      : Math.min(window.devicePixelRatio, 1.35);
+    this.targetBaseDpr = initPr;
     this.renderer.setPixelRatio(initPr);
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
     this.renderer.domElement.style.height = '100%';
@@ -214,17 +283,25 @@ export class GameEngine {
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
     });
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.onResize();
+    });
 
     this.scene = new THREE.Scene();
 
-    // Subtle natural environment map for realistic car paint & architectural glass reflections
+    // Subtle matte environment bounce (no harsh plastic shining/glare!)
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.52;
+    this.scene.environmentIntensity = 0.24;
     pmrem.dispose();
 
     this.textures = createProceduralTextures(this.renderer);
-    this.world = new WorldManager(this.scene, this.textures);
+    this.avengers = new AvengersSystem(this.scene);
+    this.titanArena = new TitanArenaManager();
+    this.world = new WorldManager(this.scene, this.textures, {
+      avengers: this.avengers,
+      titanArena: this.titanArena,
+    });
     this.weather = new WeatherManager(this.scene, this.isSoftwareGl);
     this.player = new PlayerController(this.scene);
     this.cameraCtrl = new CameraController(
@@ -239,57 +316,117 @@ export class GameEngine {
     this.audio = new AudioManager();
     this.vfx = new VFXManager(this.scene);
     this.physics = new PhysicsWorld(this.scene);
+    this.kingKong = new KingKongManager(this.scene);
+    this.godzilla = new GodzillaManager(this.scene);
+    this.rockDrake = new RockDrakeManager(this.scene);
+    this.dinos = new DinoManager(this.scene);
+    this.streetRep = new StreetReputationSystem();
+    this.remotePlayers = new RemotePlayersManager(this.scene, this.avengers);
+    this.multiplayer = new MultiplayerClient({
+      onStateChange: () => {
+        this.remotePlayers.syncCrates(this.multiplayer.crates);
+        const activeIds = new Set(this.multiplayer.players.keys());
+        this.remotePlayers.pruneMissing(activeIds, this.multiplayer.selfId);
+        this.callbacks.onMultiplayerChange?.();
+        this.emitHud();
+      },
+      onRemoteStateDelta: (playerState) => {
+        this.remotePlayers.pushRemoteSnapshot(playerState);
+      },
+      onCombatEvent: (ev) => {
+        if (ev.attackerId !== this.multiplayer.selfId) {
+          this.remotePlayers.spawnShotTracer(ev.origin, ev.hitPoint, ev.weapon);
+          const distToCam = Math.hypot(
+            ev.origin[0] - this.player.position.x,
+            ev.origin[2] - this.player.position.z
+          );
+          if (distToCam < 120) {
+            this.vfx.spawnImpactSparks(ev.hitPoint[0], ev.hitPoint[1], ev.hitPoint[2], '#fbbf24', 5);
+          }
+        }
+        if (ev.attackerId === this.multiplayer.selfId && ev.targetId) {
+          if (ev.blockedBySpawnShield) {
+            this.pushNotification(`${ev.targetName || 'Player'} has Spawn Protection!`, 'info');
+          } else if (ev.killed) {
+            this.hitMarker = { color: 'red', seq: this.hitMarkerSeq++, timer: 0.32 };
+            this.audio.playUIClick('mission');
+            this.economy.addReward(250, `PvP Elimination: ${ev.targetName || 'Rival'}`);
+            this.pushNotification(`ELIMINATED ${ev.targetName || 'Rival'}! (+100 pts · +$250)`, 'success');
+            this.callbacks.onStateMutated();
+          } else if (ev.damage) {
+            this.hitMarker = { color: 'white', seq: this.hitMarkerSeq++, timer: 0.24 };
+            this.audio.playUIClick('hit');
+          }
+        }
+        if (ev.targetId === this.multiplayer.selfId && ev.damage && !ev.killed) {
+          this.player.health = Math.max(1, this.player.health - ev.damage);
+          this.cameraCtrl.addShake(0.28);
+          this.audio.playUIClick('hit');
+          this.pushNotification(`Hit by ${ev.attackerName} (-${ev.damage} HP)!`, 'warning');
+        }
+      },
+      onCrateEvent: (ev) => {
+        if (ev.collectorId === this.multiplayer.selfId) {
+          this.player.health = Math.min(this.player.maxHealth, this.player.health + ev.heal);
+          this.economy.addReward(ev.points * 4, 'Multiplayer Supply Drop');
+          this.audio.playUIClick('mission');
+          this.pushNotification(`Supply Drop Claimed! +${ev.points} pts · +${ev.heal} HP`, 'success');
+          this.callbacks.onStateMutated();
+        } else {
+          this.pushNotification(`${ev.collectorName} claimed a Supply Drop!`, 'info');
+        }
+      },
+      onSelfRespawn: (pos, notice) => {
+        if (this.vehicles.playerVehicle) this.handleExitVehicle();
+        if (this.dinos.mountedDino) this.mountOrDismountDino();
+        if (this.rockDrake.isRidden) {
+          this.rockDrake.dismount(this._drakeExitPos);
+          this.player.isRidingDrake = false;
+        }
+        if (this.godzilla.isRidden) {
+          this.godzilla.dismount(this._godzillaExitPos);
+          this.player.isRidingKong = false;
+        }
+        if (this.kingKong.isRidden) {
+          this.kingKong.dismount(this._kongExitPos);
+          this.player.isRidingKong = false;
+        }
+        this.avengers.isFlying = false;
+        this.weather.setNightVision(false);
+        this.insideInterior = null;
+        this.world.interiorGroup.visible = false;
+        this.world.worldGroup.visible = true;
+        this.vfx.setVisible(true);
+        this.physics.setVisible(true);
+        const gy = this.world.groundHeightAt(pos[0], pos[2]);
+        this.player.teleport(pos[0], Math.max(gy, pos[1]), pos[2], 0);
+        this.player.health = this.player.maxHealth;
+        this.player.stamina = this.player.maxStamina;
+        this.player.setVisible(true);
+        this.cameraCtrl.snapTo(this.player.position);
+        this.pushNotification(notice, 'warning');
+        this.emitHud();
+      },
+    });
     void this.physics.init(this.world);
 
     if (this.isSoftwareGl || this.isMobileDevice) {
       this.settings.graphicsQuality = 'medium';
     }
 
-    // Hardware-only Single-Pass Photorealistic Post-Processing:
-    // Renders the open world ONCE into a HalfFloat + hardware DepthTexture target, then runs
-    // combined Depth SSAO + Distance-Gated DoF + Foreground CAS Sharpening + Filmic Grade + SMAA.
-    if (!this.isSoftwareGl) {
-      const w = container.clientWidth || window.innerWidth;
-      const h = container.clientHeight || window.innerHeight;
-      const pr = this.isMobileDevice
-        ? Math.min(window.devicePixelRatio, 1.15)
-        : Math.min(window.devicePixelRatio, 1.5);
-      const rw = Math.max(1, Math.floor(w * pr));
-      const rh = Math.max(1, Math.floor(h * pr));
-      const depthTex = new THREE.DepthTexture(rw, rh, THREE.UnsignedIntType);
-      depthTex.minFilter = THREE.NearestFilter;
-      depthTex.magFilter = THREE.NearestFilter;
-
-      const mainTarget = new THREE.WebGLRenderTarget(rw, rh, {
-        type: THREE.HalfFloatType,
-        depthBuffer: true,
-        depthTexture: depthTex,
-      });
-      this.composer = new EffectComposer(this.renderer, mainTarget);
-      // Give renderTarget2 its own DepthTexture so ping-pong passes never form a WebGL feedback loop
-      const depthTex2 = new THREE.DepthTexture(rw, rh, THREE.UnsignedIntType);
-      depthTex2.minFilter = THREE.NearestFilter;
-      depthTex2.magFilter = THREE.NearestFilter;
-      this.composer.renderTarget2.depthTexture = depthTex2;
-      this.composer.setPixelRatio(pr);
-      this.composer.setSize(w, h);
-      this.composer.addPass(new RenderPass(this.scene, this.cameraCtrl.camera));
-
-      this.postPass = new CinematicPostPass(this.cameraCtrl.camera, rw, rh);
-      if (this.isMobileDevice) {
-        this.postPass.uniforms.uAoStrength.value = 0.34;
-        this.postPass.uniforms.uDofMaxBlur.value = 0.0;
-      }
-      this.composer.addPass(this.postPass);
-
-      this.composer.addPass(new OutputPass());
-      this.smaaPass = new SMAAPass();
-      this.smaaPass.enabled = !this.isMobileDevice;
-      this.smaaPass.setSize(rw, rh);
-      this.composer.addPass(this.smaaPass);
-    }
+    this.initViceCityComposer();
 
     this.player.setWeaponVisual(this.weapons.equipped);
+
+    // Park a sleek starter car right on the Neon Boardwalk curb
+    this.vehicles.spawnVehicle('solaris_gt', {
+      x: 142,
+      z: 16,
+      yaw: 0,
+      color: '#06b6d4',
+      parked: true,
+      isTraffic: false,
+    });
 
     // Load saved session automatically if present
     const existing = SaveManager.load();
@@ -334,6 +471,8 @@ export class GameEngine {
     window.addEventListener('touchcancel', this.boundTouchEnd, { passive: true });
     document.addEventListener('pointerlockchange', this.boundPointerLockChange);
     window.addEventListener('resize', this.boundResize);
+    window.addEventListener('orientationchange', this.boundResize);
+    window.visualViewport?.addEventListener('resize', this.boundResize);
 
     // Start loop immediately so the live 3D Solana Bay skyline renders behind the start screen
     this.clock.start();
@@ -346,6 +485,7 @@ export class GameEngine {
     this.audio.playUIClick('click');
     this.started = true;
     this.paused = false;
+    this.modalOpen = false;
     this.cameraCtrl.snapTo(this.player.position);
     if (!this.isMobileDevice) {
       this.requestPointerLock();
@@ -421,19 +561,1000 @@ export class GameEngine {
     }
   }
 
-  public capturePhotoDataUrl(): string {
-    const usePostFx =
-      Boolean(this.composer) &&
-      !this.isSoftwareGl &&
+  private initViceCityComposer() {
+    if (this.isSoftwareGl) return;
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    const pr = this.renderer.getPixelRatio();
+    const rw = Math.max(1, Math.floor(w * pr));
+    const rh = Math.max(1, Math.floor(h * pr));
+
+    const target = new THREE.WebGLRenderTarget(rw, rh, {
+      type: THREE.HalfFloatType,
+      samples: 0,
+    });
+    target.depthTexture = new THREE.DepthTexture(rw, rh, THREE.UnsignedIntType);
+    this.composerTarget = target;
+
+    const composer = new EffectComposer(this.renderer, target);
+    composer.setPixelRatio(pr);
+    composer.setSize(w, h);
+
+    const renderPass = new RenderPass(this.scene, this.cameraCtrl.camera);
+    composer.addPass(renderPass);
+
+    // Ultra-Clean Zero-Blur Daylight Post Pass (Bloom DISABLED -> zero glow halo, razor-sharp 60FPS!)
+    const postPass = new CinematicPostPass(this.cameraCtrl.camera, rw, rh);
+    composer.addPass(postPass);
+    this.postPass = postPass;
+
+    composer.addPass(new OutputPass());
+    this.composer = composer;
+  }
+
+  private shouldUseViceCityComposer(): boolean {
+    if (!this.composer || this.isSoftwareGl) return false;
+    return (
       !this.settings.lowPerformanceMode &&
-      this.settings.graphicsQuality !== 'low';
-    if (usePostFx && this.composer) {
+      this.settings.graphicsQuality !== 'low' &&
+      this.settings.graphicsQuality !== 'medium'
+    );
+  }
+
+  public capturePhotoDataUrl(): string {
+    if (this.shouldUseViceCityComposer() && this.composer) {
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.cameraCtrl.camera);
     }
     this.audio.playUIClick('click');
-    return this.renderer.domElement.toDataURL('image/jpeg', 0.88);
+    return this.renderer.domElement.toDataURL('image/jpeg', 0.9);
+  }
+
+  /** Renders a single fast frame from a nearby witness NPC's perspective for the live Social Media Feed! */
+  public captureNpcPerspectiveSnapshot(witnessPos?: { x: number; y: number; z: number } | null): string | undefined {
+    try {
+      const target = this.player.position;
+      const wx = witnessPos ? witnessPos.x : target.x + Math.cos(this.player.yaw + 0.6) * 9.5;
+      const wy = (witnessPos ? witnessPos.y : target.y) + 1.65;
+      const wz = witnessPos ? witnessPos.z : target.z + Math.sin(this.player.yaw + 0.6) * 9.5;
+
+      this.witnessCamera.aspect =
+        (this.container.clientWidth || window.innerWidth) /
+        Math.max(1, this.container.clientHeight || window.innerHeight);
+      this.witnessCamera.position.set(wx, wy, wz);
+      this.witnessCamera.lookAt(target.x, target.y + 1.2, target.z);
+      this.witnessCamera.updateProjectionMatrix();
+      this.witnessCamera.updateMatrixWorld();
+
+      this.renderer.render(this.scene, this.witnessCamera);
+      const dataUrl = this.renderer.domElement.toDataURL('image/jpeg', 0.68);
+
+      // Immediately restore normal camera frame so player sees zero flicker
+      if (this.shouldUseViceCityComposer() && this.composer) {
+        this.composer.render();
+      } else {
+        this.renderer.render(this.scene, this.cameraCtrl.camera);
+      }
+      return dataUrl;
+    } catch {
+      return undefined;
+    }
+  }
+
+  public recordAutoSocialPost(
+    caption: string,
+    handle: string,
+    displayName: string,
+    witnessPos?: { x: number; y: number; z: number } | null
+  ) {
+    if (!this.callbacks.onAutoSocialPost || this.autoPostCooldown > 0) return;
+    this.autoPostCooldown = 14;
+    const district = this.insideInterior
+      ? this.world.interiors.get(this.insideInterior)?.name || 'Solana Bay'
+      : this.world.getDistrictAt(this.player.position.x, this.player.position.z).name;
+    const snap = this.captureNpcPerspectiveSnapshot(witnessPos);
+    const palette = ['#ec4899', '#06b6d4', '#f59e0b', '#a855f7', '#10b981'];
+    const post: SolanaGramPost = {
+      id: `live_${Date.now()}_${this.socialSeq++}`,
+      handle,
+      displayName,
+      avatarColor: palette[this.socialSeq % palette.length],
+      district,
+      caption,
+      imageDataUrl: snap,
+      cardGradient: 'linear-gradient(135deg, #be185d 0%, #7c3aed 50%, #0f172a 100%)',
+      likes: 120 + Math.floor(Math.random() * 880),
+      liked: false,
+      comments: [
+        {
+          id: `c_${Date.now()}`,
+          handle: '@boardwalk_live',
+          text: `Caught this live on camera near ${district}!`,
+        },
+      ],
+      timestamp: 'Just now',
+    };
+    this.callbacks.onAutoSocialPost(post);
+  }
+
+  /** Witness-Based Street Reputation (Police disabled — only NPC witnesses & CCTV cameras raise Street Heat!) */
+  private reportStreetAction(severity: number, reason: string, socialCaption?: string) {
+    if (this.insideInterior) return;
+    const px = this.player.position.x;
+    const pz = this.player.position.z;
+    const veh = this.vehicles.playerVehicle;
+    const res = this.streetRep.reportStreetEvent(
+      px,
+      pz,
+      severity,
+      reason,
+      this.player.currentOutfitId,
+      veh ? veh.id : null,
+      this.player.protagonist,
+      this.npcs,
+      this.world.neonBoardwalk,
+      {
+        wearingMask: this.player.wearingMask,
+        duckingInCar: Boolean(veh?.duckingInCar),
+        weaponEquipped: this.weapons.equipped,
+      }
+    );
+    if (res.spotted) {
+      if (res.message) {
+        this.pushNotification(res.message, 'warning');
+      }
+      const witnessHandle = res.witnessName
+        ? `@${res.witnessName.toLowerCase().replace(/[^a-z0-9]/g, '_')}_bay`
+        : '@boardwalk_cctv';
+      const caption =
+        socialCaption ||
+        `${res.witnessName || 'Boardwalk Cam'} just caught wild action (${reason})! #SolanaBayLive`;
+      this.recordAutoSocialPost(caption, witnessHandle, res.witnessName || 'Solana Street Cam', res.witnessPos);
+    }
+  }
+
+  // ---------- NEW REACTIVE SANDBOX PUBLIC ACTIONS ----------
+
+  public switchProtagonist(target?: ProtagonistId): ProtagonistId {
+    if (this.vehicles.playerVehicle || this.kingKong.isRidden || this.rockDrake.isRidden || this.dinos.mountedDino) {
+      this.pushNotification('Step out on foot to switch between Spider-Man, Maya Vance, and Sheru Bhai.', 'warning');
+      return this.player.protagonist;
+    }
+    this.audio.unlock();
+    const prev = this.player.protagonist;
+    const prevRig = this.player.rig;
+    const next = this.player.switchProtagonist(target);
+    this.avengers.transferActiveSuit(prevRig, this.player.rig);
+    const heatMsg = this.streetRep.onProtagonistSwitched(next);
+    const px = this.player.position.x;
+    const pz = this.player.position.z;
+    if (next === 'sheru_bhai') {
+      // Drop Sheru Bhai's real web viral outro anthem ("Tadban Tadban — Sheru Bhai")!
+      if (this.callbacks.onPlaySheruSong) {
+        this.callbacks.onPlaySheruSong();
+      } else {
+        this.audio.playSheruBhaiOutro();
+      }
+      // Activate Sheru Bhai's 4 loyal black-suit bodyguards + summon his chauffeur-driven Rolls-Royce Phantom VIP!
+      this.npcs.setSheruBodyguardMode(true, px, pz, this.player.yaw, this.world);
+      const hasNearbyRR = this.vehicles.vehicles.some(
+        (v) => v.spec.id === 'rolls_royce_phantom' && Math.hypot(v.x - px, v.z - pz) < 36
+      );
+      if (!hasNearbyRR && !this.insideInterior) {
+        this.vehicles.summonRollsRoyce(px, pz, this.player.yaw, this.world);
+      }
+    } else {
+      this.audio.stopSheruBhaiOutro();
+      this.callbacks.onStopSheruSong?.();
+      if (prev !== next) {
+        this.audio.playUIClick('mission');
+      }
+      this.npcs.setSheruBodyguardMode(false, px, pz, this.player.yaw, this.world);
+    }
+    const label =
+      next === 'spiderman'
+        ? 'Spider-Man'
+        : next === 'sheru_bhai'
+        ? 'Sheru Bhai — ♪ Tadban Tadban Outro ♪'
+        : 'Maya Vance (Vice City Partner)';
+    this.pushNotification(heatMsg ? `Switched to ${label}. ${heatMsg}` : `Now playing as ${label}!`, 'success');
+    this.callbacks.onStateMutated();
+    this.emitHud();
+    return next;
+  }
+
+  public triggerSheruWebSong() {
+    this.audio.unlock();
+    if (this.callbacks.onPlaySheruSong) {
+      this.callbacks.onPlaySheruSong();
+    } else {
+      this.audio.playSheruBhaiOutro();
+    }
+  }
+
+  public stopSheruWebSong() {
+    this.audio.stopSheruBhaiOutro();
+    if (this.callbacks.onStopSheruSong) {
+      this.callbacks.onStopSheruSong();
+    }
+  }
+
+  public summonSheruRollsRoyce(): { ok: boolean; message: string } {
+    if (this.insideInterior) {
+      const msg = 'Step outside to summon Sheru Bhai\'s Rolls-Royce Phantom VIP.';
+      this.pushNotification(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    this.vehicles.summonRollsRoyce(this.player.position.x, this.player.position.z, this.player.yaw, this.world);
+    this.audio.playUIClick('purchase');
+    const msg = 'Rolls-Royce Phantom VIP pulled up beside you! Press [F] to board & [J] for Hyper-Driver Auto-Drive.';
+    this.pushNotification(msg, 'success');
+    this.emitHud();
+    return { ok: true, message: msg };
+  }
+
+  public toggleChauffeurDrive(): boolean {
+    const res = this.vehicles.toggleChauffeurDrive();
+    this.audio.playUIClick('click');
+    this.pushNotification(res.message, res.ok ? 'success' : 'warning');
+    this.emitHud();
+    return res.active;
+  }
+
+  // ---------- STATE OF LEONIDA & SHERU BHAI SYNDICATE ACTIONS ----------
+
+  public toggleDisguiseMask(): boolean {
+    const on = this.player.toggleMask();
+    this.audio.playUIClick('click');
+    this.pushNotification(
+      on
+        ? 'Disguise Mask ON [B] — Facial recognition blocked during jobs!'
+        : 'Disguise Mask OFF — Walking clean in Vice City.',
+      on ? 'success' : 'info'
+    );
+    this.emitHud();
+    return on;
+  }
+
+  public toggleDashboardDuck(): boolean {
+    const ducking = this.vehicles.toggleDuckInCar();
+    this.audio.playUIClick('click');
+    this.pushNotification(
+      ducking ? 'Ducked below dashboard [C] — Hiding from CCTV & witnesses!' : 'Sitting upright in driver seat.',
+      ducking ? 'success' : 'info'
+    );
+    this.emitHud();
+    return ducking;
+  }
+
+  public throwQuickGrenade(): boolean {
+    if (this.insideInterior || this.vehicles.playerVehicle || this.kingKong.isRidden || this.rockDrake.isRidden || this.dinos.mountedDino) return false;
+    const origin = this.player.position.clone().add(new THREE.Vector3(0, 1.45, 0));
+    const ok = this.weapons.throwGrenade(origin, this.cameraCtrl.camera);
+    if (!ok) {
+      this.pushNotification('Out of Frag Grenades! Resupply at Armory or call Sheru Bhai.', 'warning');
+      return false;
+    }
+    this.audio.playUIClick('click');
+    this.pushNotification(`Frag Grenade thrown! (${this.weapons.grenadeCount} left)`, 'warning');
+    this.emitHud();
+    return true;
+  }
+
+  public triggerPartnerAffection(): void {
+    this.relationshipMeter = Math.min(100, this.relationshipMeter + 6);
+    this.audio.playUIClick('mission');
+    const tier =
+      this.relationshipMeter >= 88
+        ? 'Deeply Romantic'
+        : this.relationshipMeter >= 70
+        ? 'Romantic Flame'
+        : this.relationshipMeter >= 45
+        ? 'Ride or Die'
+        : 'Platonic Partners';
+    const msg = this.vehicles.playerVehicle
+      ? `Car Yapping & Bond Boost! Partner Bond: ${tier} (${Math.round(this.relationshipMeter)}%)`
+      : `Public Affection & Partner Sync! Bond: ${tier} (${Math.round(this.relationshipMeter)}%)`;
+    this.pushNotification(msg, 'success');
+    this.emitHud();
+  }
+
+  public callSherusBoys(): { ok: boolean; message: string } {
+    if (this.insideInterior) {
+      const msg = 'Step outside to rally Sheru Bhai’s Syndicate Enforcers.';
+      this.pushNotification(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    const px = this.player.position.x;
+    const pz = this.player.position.z;
+    this.npcs.setSheruBodyguardMode(true, px, pz, this.player.yaw, this.world);
+    this.vehicles.spawnVehicleNearPlayer('sheru_armored_suv', px, pz, this.player.yaw, this.world, '#0f172a');
+    this.weapons.grenadeCount = Math.min(12, this.weapons.grenadeCount + 4);
+    this.audio.playUIClick('mission');
+    const msg = "Sheru's Boys arrived with 4 Armed Enforcers, Armored Gold SUV & +4 Frag Grenades!";
+    this.pushNotification(msg, 'success');
+    this.emitHud();
+    return { ok: true, message: msg };
+  }
+
+  public depositToVault(amount: number): boolean {
+    const ok = this.economy.depositToVault(amount);
+    this.audio.playUIClick(ok ? 'purchase' : 'click');
+    this.pushNotification(
+      ok
+        ? `Stashed $${amount.toLocaleString()} into Safehouse Cash Vault.`
+        : 'Not enough Cash on Hand to stash in Vault.',
+      ok ? 'success' : 'warning'
+    );
+    this.callbacks.onStateMutated();
+    this.emitHud();
+    return ok;
+  }
+
+  public withdrawFromVault(amount: number): boolean {
+    const ok = this.economy.withdrawFromVault(amount);
+    this.audio.playUIClick(ok ? 'purchase' : 'click');
+    this.pushNotification(
+      ok ? `Withdrew $${amount.toLocaleString()} from Safehouse Vault.` : 'Not enough cash in Safehouse Vault.',
+      ok ? 'success' : 'warning'
+    );
+    this.callbacks.onStateMutated();
+    this.emitHud();
+    return ok;
+  }
+
+  public launderVaultWithSheru(): { ok: boolean; message: string } {
+    const res = this.economy.launderVaultWithSheru(this.streetRep.sheruRespect);
+    this.audio.playUIClick(res.ok ? 'purchase' : 'click');
+    if (res.ok) this.streetRep.sheruRespect = Math.min(100, this.streetRep.sheruRespect + 5);
+    this.pushNotification(res.message, res.ok ? 'success' : 'warning');
+    this.callbacks.onStateMutated();
+    this.emitHud();
+    return { ok: res.ok, message: res.message };
+  }
+
+  public forgeVehiclePlates(): { ok: boolean; message: string } {
+    const cost = this.streetRep.sheruRespect >= 75 ? 300 : 600;
+    const res = this.economy.forgeVehicleRegistration(cost);
+    if (res.ok) {
+      this.streetRep.wipeVehiclePlates();
+      this.audio.playUIClick('mission');
+    }
+    this.pushNotification(res.message, res.ok ? 'success' : 'warning');
+    this.callbacks.onStateMutated();
+    this.emitHud();
+    return res;
+  }
+
+  public doGymWorkout(): void {
+    const msg = this.player.trainGym();
+    this.audio.playUIClick('mission');
+    this.pushNotification(msg, 'success');
+    this.emitHud();
+  }
+
+  public doBasketballShootout(): void {
+    const msg = this.player.playBasketball();
+    this.maxFocusCap = Math.min(150, this.maxFocusCap + 10);
+    this.focusMeter = this.maxFocusCap;
+    this.audio.playUIClick('mission');
+    this.pushNotification(`${msg} (Max Focus: ${this.maxFocusCap})`, 'success');
+    this.emitHud();
+  }
+
+  public doFishingCast(): void {
+    const catchPool = [
+      { name: 'Leonida Tarpon', value: 420 },
+      { name: 'Grassrivers Catfish', value: 290 },
+      { name: 'Keys Mahi-Mahi', value: 540 },
+      { name: 'Emerald Reef Snapper', value: 360 },
+      { name: 'Backwater Bass', value: 240 },
+    ];
+    const caught = catchPool[Math.floor(Math.random() * catchPool.length)];
+    this.economy.addReward(caught.value, `Fishing Catch: ${caught.name}`);
+    this.player.feed(22, 16, 20);
+    this.audio.playUIClick('purchase');
+    this.pushNotification(`Reeled in a ${caught.name}! Sold for +$${caught.value} & gained Overheal!`, 'success');
+    this.callbacks.onStateMutated();
+    this.emitHud();
+  }
+
+  public doBarbershopTrim(): void {
+    const msg = this.player.trimHair();
+    const heatMsg = this.streetRep.onHaircut();
+    this.audio.playUIClick('purchase');
+    this.pushNotification(`${msg} ${heatMsg}`, 'success');
+    this.emitHud();
+  }
+
+  public doSafehouseSleep(): void {
+    const msg = this.player.sleepAtSafehouse();
+    this.weather.timeOfDay = (this.weather.timeOfDay + 6) % 24;
+    this.audio.playUIClick('mission');
+    this.pushNotification(msg, 'success');
+    this.emitHud();
+  }
+
+  public doPayNSprayRefuel(): void {
+    if (!this.vehicles.playerVehicle) {
+      this.pushNotification("Get inside a vehicle to use Pay 'n' Spray or EV Supercharger!", 'warning');
+      return;
+    }
+    const palette = ['#0ea5e9', '#dc2626', '#f59e0b', '#10b981', '#0f172a', '#e2e8f0', '#9333ea'];
+    const color = palette[Math.floor(Math.random() * palette.length)];
+    const res = this.vehicles.payNSprayRepairAndRefuel(color);
+    this.streetRep.wipeVehiclePlates();
+    this.audio.playUIClick('purchase');
+    this.pushNotification(
+      res.isEV
+        ? `EV Supercharged 100% + Resprayed ${res.name}! Vehicle heat wiped.`
+        : `Pay 'n' Spray Complete! ${res.name} repaired, refueled & plates wiped clean.`,
+      'success'
+    );
+    this.emitHud();
+  }
+
+  public startAutoDriveToWaypoint(x: number, z: number, label: string): boolean {
+    if (this.insideInterior) {
+      this.pushNotification('Step outside first to launch Hyper-Driver Auto-Drive.', 'warning');
+      return false;
+    }
+    this.setWaypoint(x, z, label);
+    if (this.kingKong.isRidden) {
+      this.kingKong.dismount(this._kongExitPos);
+      this.player.isRidingKong = false;
+      this.player.position.copy(this._kongExitPos);
+    }
+    if (this.godzilla.isRidden) {
+      this.godzilla.dismount(this._godzillaExitPos);
+      this.player.isRidingKong = false;
+      this.player.position.copy(this._godzillaExitPos);
+    }
+    if (this.rockDrake.isRidden) {
+      this.rockDrake.dismount(this._drakeExitPos);
+      this.player.isRidingDrake = false;
+      this.player.position.copy(this._drakeExitPos);
+    }
+    if (this.dinos.mountedDino) {
+      this.mountOrDismountDino();
+    }
+    if (!this.vehicles.playerVehicle || this.vehicles.playerVehicle.spec.isAircraft) {
+      if (this.vehicles.playerVehicle) {
+        const exitPos = this.vehicles.exitVehicle();
+        if (exitPos) this.player.position.copy(exitPos);
+      }
+      const clearSpawn = this.world.findNearestClearPoint(this.player.position.x, this.player.position.z, 3.4, 48);
+      const rr = this.vehicles.summonRollsRoyce(clearSpawn.x, clearSpawn.z, this.player.yaw, this.world);
+      rr.x = clearSpawn.x;
+      rr.z = clearSpawn.z;
+      rr.y = Math.max(0, this.world.groundHeightAt(clearSpawn.x, clearSpawn.z));
+      rr.rig.root.position.set(rr.x, rr.y, rr.z);
+      this.vehicles.enterVehicle(rr);
+      this.player.setVisible(false);
+      this.audio.playUIClick('door');
+    }
+    const res = this.vehicles.toggleChauffeurDrive(true);
+    this.audio.playUIClick('purchase');
+    this.pushNotification(
+      `Hyper-Driver locked onto ${label} — high-speed zero-collision drive engaged! (Hold Shift for Turbo Overdrive)`,
+      'success'
+    );
+    this.emitHud();
+    return res.active;
+  }
+
+  public adjustRelationship(delta: number, reason?: string) {
+    this.relationshipMeter = Math.max(0, Math.min(100, Math.round(this.relationshipMeter + delta)));
+    if (reason) {
+      this.pushNotification(`${reason} (Partner Bond ${this.relationshipMeter}%)`, delta >= 0 ? 'success' : 'warning');
+    }
+    this.emitHud();
+  }
+
+  public callPartnerBackup(): { ok: boolean; message: string } {
+    if (this.insideInterior) {
+      return { ok: false, message: 'Step outside so your partner can roll up beside you.' };
+    }
+    this.player.summonPartner(this.world);
+    this.adjustRelationship(6);
+    this.audio.playUIClick('mission');
+    const partnerName = this.player.protagonist === 'spiderman' ? 'Maya Vance' : 'Spider-Man';
+    const msg = `${partnerName} arrived to back you up! (Partner Bond ${this.relationshipMeter}%)`;
+    this.pushNotification(msg, 'success');
+    this.emitHud();
+    return { ok: true, message: msg };
+  }
+
+  public callMechanicDelivery(specId = 'solaris_gt'): { ok: boolean; message: string } {
+    const res = this.spawnVehicleFromPhone(specId, '#06b6d4');
+    if (res.ok) {
+      this.vehicles.refuelPlayerVehicle();
+    }
+    return res;
+  }
+
+  public callShadyHacker(): { ok: boolean; message: string } {
+    const cost = 600;
+    if (this.streetRep.streetHeatLevel <= 0 && !this.streetRep.profileSpotted) {
+      return { ok: false, message: 'Cipher: Your street profile & CCTV logs are already clean.' };
+    }
+    if (!this.economy.spend(cost, 'Cipher Hacker: Scrub CCTV & Street Heat')) {
+      const msg = `Need $${cost} cash to hire Cipher.`;
+      this.pushNotification(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    const res = this.streetRep.scrubOneTierByHacker();
+    this.audio.playUIClick('purchase');
+    this.pushNotification(res.message, 'success');
+    this.callbacks.onStateMutated();
+    this.emitHud();
+    return res;
+  }
+
+  public toggleHeadphones(): boolean {
+    this.audio.unlock();
+    this.audio.headphonesOn = !this.audio.headphonesOn;
+    this.audio.playUIClick('click');
+    this.pushNotification(
+      this.audio.headphonesOn
+        ? `Headphones ON — Streaming ${this.audio.getStationName()} on foot`
+        : 'Headphones OFF — Radio plays inside vehicles only',
+      'info'
+    );
+    this.emitHud();
+    return this.audio.headphonesOn;
+  }
+
+  public bookRideShare(x: number, z: number, label: string, fare = 120): { ok: boolean; message: string } {
+    if (fare > 0 && !this.economy.spend(fare, `Solana Ride-Share to ${label}`)) {
+      const msg = `Need $${fare} for Ride-Share to ${label}.`;
+      this.pushNotification(msg, 'warning');
+      return { ok: false, message: msg };
+    }
+    this.teleportToDistrict(x, 0, z, 0, label);
+    const msg = `Solana Ride-Share dropped you at ${label} ($${fare}).`;
+    this.pushNotification(msg, 'success');
+    this.callbacks.onStateMutated();
+    return { ok: true, message: msg };
+  }
+
+  public buyStock(symbol: StockSymbol, shares = 1): { ok: boolean; message: string } {
+    const res = this.economy.buyStock(symbol, shares);
+    this.audio.playUIClick(res.ok ? 'purchase' : 'hit');
+    this.pushNotification(res.message, res.ok ? 'success' : 'warning');
+    if (res.ok) {
+      this.saveGame();
+      this.callbacks.onStateMutated();
+      this.emitHud();
+    }
+    return res;
+  }
+
+  public sellStock(symbol: StockSymbol, shares = 1): { ok: boolean; message: string } {
+    const res = this.economy.sellStock(symbol, shares);
+    this.audio.playUIClick(res.ok ? 'purchase' : 'hit');
+    this.pushNotification(res.message, res.ok ? 'success' : 'warning');
+    if (res.ok) {
+      this.saveGame();
+      this.callbacks.onStateMutated();
+      this.emitHud();
+    }
+    return res;
+  }
+
+  public toggleFocus(): boolean {
+    if (this.focusActive) {
+      this.focusActive = false;
+      this.audio.playFocusCue(false);
+    } else if (this.focusMeter >= 15) {
+      this.focusActive = true;
+      this.audio.playFocusCue(true);
+    } else {
+      this.pushNotification('Focus meter recharging — drift, climb, or land shots to build Focus.', 'info');
+      return false;
+    }
+    this.emitHud();
+    return this.focusActive;
+  }
+
+  public toggleShoulder(): 'right' | 'left' {
+    const side = this.cameraCtrl.toggleShoulder();
+    this.audio.playUIClick('click');
+    this.pushNotification(`Tactical Shoulder: ${side.toUpperCase()}`, 'info');
+    this.emitHud();
+    return side;
+  }
+
+  public toggleVehicleDoors(): boolean {
+    const open = this.vehicles.togglePlayerDoors();
+    this.audio.playUIClick('door');
+    this.pushNotification(
+      open ? 'Car doors swung OPEN — brush past street props & obstacles!' : 'Car doors closed.',
+      'info'
+    );
+    this.emitHud();
+    return open;
+  }
+
+  public refuelActiveVehicle(): boolean {
+    const veh = this.vehicles.playerVehicle;
+    if (!veh) return false;
+    if (veh.fuel >= 98) {
+      this.pushNotification('Fuel tank is already full!', 'info');
+      return false;
+    }
+    const cost = Math.max(15, Math.round((100 - veh.fuel) * 0.65));
+    if (!this.economy.spend(cost, `Gas Station Refuel (${veh.spec.name})`)) {
+      this.pushNotification(`Need $${cost} to top off fuel.`, 'warning');
+      return false;
+    }
+    this.vehicles.refuelPlayerVehicle();
+    this.audio.playUIClick('purchase');
+    this.pushNotification(`Tank filled to 100% (-$${cost}).`, 'success');
+    this.callbacks.onStateMutated();
+    this.emitHud();
+    return true;
+  }
+
+  public openNearVehicleTrunk(): boolean {
+    const near = this.vehicles.findNearestTrunkVehicle(this.player.position.x, this.player.position.z, 5.2);
+    if (!near) return false;
+    near.trunkOpen = true;
+    this.nearTrunkVehicleId = near.id;
+    this.audio.playUIClick('door');
+    this.callbacks.onToggleTrunk?.();
+    this.emitHud();
+    return true;
+  }
+
+  public closeNearVehicleTrunk() {
+    if (this.nearTrunkVehicleId) {
+      const v = this.vehicles.vehicles.find((veh) => veh.id === this.nearTrunkVehicleId);
+      if (v) v.trunkOpen = false;
+    }
+    this.emitHud();
+  }
+
+  public moveWeaponToTrunk(id: WeaponId): { ok: boolean; message: string } {
+    const res = this.weapons.moveWeaponToTrunk(id);
+    if (res.ok) {
+      this.player.setWeaponVisual(this.weapons.equipped);
+      this.audio.playUIClick('click');
+      this.callbacks.onStateMutated();
+      this.emitHud();
+    }
+    this.pushNotification(res.message, res.ok ? 'success' : 'warning');
+    return res;
+  }
+
+  public retrieveWeaponFromTrunk(id: WeaponId): { ok: boolean; message: string } {
+    const res = this.weapons.retrieveWeaponFromTrunk(id);
+    if (res.ok) {
+      this.player.setWeaponVisual(this.weapons.equipped);
+      this.audio.playUIClick('click');
+      this.callbacks.onStateMutated();
+      this.emitHud();
+    }
+    this.pushNotification(res.message, res.ok ? 'success' : 'warning');
+    return res;
+  }
+
+  public stashLootInTrunk(): { ok: boolean; message: string } {
+    const v =
+      this.vehicles.vehicles.find((veh) => veh.id === this.nearTrunkVehicleId) ||
+      this.vehicles.findNearestTrunkVehicle(this.player.position.x, this.player.position.z, 5.5);
+    if (!v) return { ok: false, message: 'Stand behind a vehicle trunk to stash loot.' };
+    if (this.economy.dirtyLoot <= 0) return { ok: false, message: 'No dirty loot on person to stash.' };
+    const amt = this.economy.dirtyLoot;
+    this.economy.dirtyLoot = 0;
+    v.trunkLoot += amt;
+    this.audio.playUIClick('purchase');
+    const msg = `Stashed $${amt.toLocaleString()} loot in ${v.spec.name} trunk!`;
+    this.pushNotification(msg, 'success');
+    this.callbacks.onStateMutated();
+    this.emitHud();
+    return { ok: true, message: msg };
+  }
+
+  public retrieveLootFromTrunk(): { ok: boolean; message: string } {
+    const v =
+      this.vehicles.vehicles.find((veh) => veh.id === this.nearTrunkVehicleId) ||
+      this.vehicles.findNearestTrunkVehicle(this.player.position.x, this.player.position.z, 5.5);
+    if (!v || v.trunkLoot <= 0) return { ok: false, message: 'No loot stored in this trunk.' };
+    const amt = v.trunkLoot;
+    v.trunkLoot = 0;
+    this.economy.dirtyLoot += amt;
+    this.audio.playCashSteal();
+    const msg = `Retrieved $${amt.toLocaleString()} loot from ${v.spec.name} trunk.`;
+    this.pushNotification(msg, 'success');
+    this.callbacks.onStateMutated();
+    this.emitHud();
+    return { ok: true, message: msg };
+  }
+
+  public quickAlleyDisguiseSwap() {
+    const owned = this.economy.ownedOutfits.length > 1
+      ? this.economy.ownedOutfits
+      : OUTFIT_CATALOG.slice(0, 4).map((o) => o.id);
+    const curIdx = owned.indexOf(this.player.currentOutfitId);
+    const nextId = owned[(curIdx + 1) % owned.length];
+    this.player.setOutfit(nextId);
+    const heatMsg = this.streetRep.onOutfitChanged(nextId);
+    const outfitName = OUTFIT_CATALOG.find((o) => o.id === nextId)?.name || nextId;
+    this.audio.playUIClick('purchase');
+    this.pushNotification(
+      heatMsg ? `Alley Duffel Swap -> ${outfitName}. ${heatMsg}` : `Changed into ${outfitName} in the shaded alley.`,
+      'success'
+    );
+    this.callbacks.onStateMutated();
+    this.emitHud();
+  }
+
+  public callKingKong() {
+    this.audio.unlock();
+    if (this.kingKong.isRidden) {
+      this.kingKong.triggerChestBeatSmash(this.audio, this.cameraCtrl, this.vfx, this.vehicles);
+      this.pushNotification('KING KONG CHEST-BEAT SMASH!', 'success');
+    } else {
+      this.kingKong.callToPlayer(this.player.position.x, this.player.position.z, this.audio);
+      this.pushNotification('King Kong heard your call and is bounding over! Press [E] near Kong to ride.', 'success');
+    }
+    this.emitHud();
+  }
+
+  public triggerKongSmash() {
+    if (!this.kingKong.isRidden) {
+      this.callKingKong();
+      return;
+    }
+    this.audio.unlock();
+    if (
+      this.kingKong.triggerChestBeatSmash(
+        this.audio,
+        this.cameraCtrl,
+        this.vfx,
+        this.vehicles,
+        (sx, sz, radius) => {
+          this.world.neonBoardwalk.knockPropsInRadius(sx, sz, radius, 14, 14);
+          this.npcs.scatterNPCsInRadius(sx, sz, radius);
+        }
+      )
+    ) {
+      this.pushNotification('KING KONG CHEST-BEAT SMASH!', 'success');
+    }
+    this.emitHud();
+  }
+
+  public mountOrDismountKong() {
+    this.audio.unlock();
+    if (this.kingKong.isRidden) {
+      this.kingKong.dismount(this._kongExitPos);
+      this.player.isRidingKong = false;
+      this.player.position.copy(this._kongExitPos);
+      this.player.velocity.set(Math.cos(this.kingKong.yaw) * 8, 12, -Math.sin(this.kingKong.yaw) * 8);
+      this.player.isGrounded = false;
+      this.pushNotification('Dismounted King Kong! Hold [Q] or [Space] to web-swing!', 'info');
+      this.emitHud();
+      return;
+    }
+    if (this.vehicles.playerVehicle || this.insideInterior) return;
+    this.kingKong.mount(this.audio);
+    this.player.isRidingKong = true;
+    this.pushNotification('RIDING KING KONG! WASD Run · Shift Charge · Space Mega-Leap · Click Chest-Beat Smash · E Dismount', 'success');
+    this.emitHud();
+  }
+
+  public callGodzilla() {
+    this.audio.unlock();
+    if (this.insideInterior) {
+      this.pushNotification('Step outside to summon Godzilla.', 'warning');
+      return;
+    }
+    if (this.godzilla.isRidden) {
+      this.triggerGodzillaPulse();
+      return;
+    }
+    this.godzilla.callToPlayer(this.player.position.x, this.player.position.z, this.audio);
+    this.pushNotification('TITANUS GOJIRA summoned! Approach and press [F] or [E] to mount Godzilla!', 'success');
+    this.emitHud();
+  }
+
+  public mountOrDismountGodzilla() {
+    this.audio.unlock();
+    if (this.godzilla.isRidden) {
+      this.godzilla.dismount(this._godzillaExitPos);
+      this.player.isRidingKong = false;
+      this.player.position.copy(this._godzillaExitPos);
+      this.player.velocity.set(Math.cos(this.godzilla.yaw) * 8, 12, -Math.sin(this.godzilla.yaw) * 8);
+      this.player.isGrounded = false;
+      this.pushNotification('Dismounted Godzilla! Press [8] anytime to summon the Kaiju.', 'info');
+      this.emitHud();
+      return;
+    }
+    if (this.vehicles.playerVehicle || this.insideInterior || this.kingKong.isRidden || this.rockDrake.isRidden || this.dinos.mountedDino) return;
+    this.godzilla.mount(this.audio);
+    this.player.isRidingKong = true;
+    this.pushNotification(
+      'RIDING GODZILLA! LMB Atomic Breath · RMB / Q Nuclear Pulse · Space Titan Leap · F Dismount',
+      'success'
+    );
+    this.emitHud();
+  }
+
+  public triggerGodzillaBreath(): boolean {
+    if (!this.godzilla.isRidden) {
+      this.callGodzilla();
+      return false;
+    }
+    this.audio.unlock();
+    const ok = this.godzilla.triggerAtomicBreath(this.audio);
+    if (ok) {
+      this.pushNotification('GODZILLA ATOMIC BREATH CHARGING!', 'success');
+    } else {
+      this.pushNotification('Atomic Energy recharging...', 'info');
+    }
+    this.emitHud();
+    return ok;
+  }
+
+  public triggerGodzillaPulse(): boolean {
+    if (!this.godzilla.isRidden) return false;
+    this.audio.unlock();
+    const ok = this.godzilla.triggerNuclearPulse(
+      this.audio,
+      this.cameraCtrl,
+      this.vfx,
+      this.vehicles,
+      (gx, gy, gz, radius) => {
+        this.world.neonBoardwalk.knockPropsInRadius(gx, gz, radius, 18, 18);
+        this.npcs.scatterNPCsInRadius(gx, gz, radius);
+        this.physics.applyExplosionImpulse(gx, gy + 2, gz, radius, 45);
+      }
+    );
+    if (ok) {
+      this.pushNotification('CERULEAN NUCLEAR PULSE SHOCKWAVE!', 'success');
+    }
+    this.emitHud();
+    return ok;
+  }
+
+  public callRockDrake() {
+    this.audio.unlock();
+    if (this.insideInterior) {
+      this.pushNotification('Step outside to summon your Rock Drake.', 'warning');
+      return;
+    }
+    this.rockDrake.callToPlayer(
+      this.player.position.x,
+      this.player.position.y,
+      this.player.position.z,
+      this.world,
+      this.audio
+    );
+    this.pushNotification(
+      this.rockDrake.isRidden
+        ? 'Rock Drake unleashes a feathered predator trill!'
+        : 'Rock Drake summoned nearby! Press [E] next to it to mount.',
+      'success'
+    );
+    this.emitHud();
+  }
+
+  public mountOrDismountDrake() {
+    this.audio.unlock();
+    if (this.rockDrake.isRidden) {
+      this.rockDrake.dismount(this._drakeExitPos);
+      this.player.isRidingDrake = false;
+      this.player.position.copy(this._drakeExitPos);
+      this.player.velocity.set(Math.cos(this.rockDrake.yaw) * 4, 5.5, -Math.sin(this.rockDrake.yaw) * 4);
+      this.player.isGrounded = false;
+      this.pushNotification('Dismounted Rock Drake. Press [7] anytime to summon it back.', 'info');
+      this.emitHud();
+      return;
+    }
+    if (this.vehicles.playerVehicle || this.insideInterior || this.kingKong.isRidden) return;
+    this.rockDrake.mount(this.audio);
+    this.player.isRidingDrake = true;
+    this.pushNotification(
+      'MOUNTED ROCK DRAKE! Space (Air) Glide · Right-Click Climb/Detach Wall · Left-Click Target Dash · E Dismount',
+      'success'
+    );
+    this.emitHud();
+  }
+
+  public triggerDrakeDash(): boolean {
+    if (!this.rockDrake.isRidden) return false;
+    this.audio.unlock();
+    return this.rockDrake.handleLeftClickDash(this.audio, this.cameraCtrl, this.vfx);
+  }
+
+  public triggerDrakeClimbToggle(): boolean {
+    if (!this.rockDrake.isRidden) return false;
+    this.audio.unlock();
+    return this.rockDrake.handleRightClickClimb(this.world, this.audio, this.vfx);
+  }
+
+  public mountOrDismountDino(target?: DinoEntity) {
+    this.audio.unlock();
+    if (this.dinos.mountedDino) {
+      const prev = this.dinos.dismountCurrent(this._dinoExitPos, this.world);
+      this.weather.setNightVision(false);
+      this.player.isRidingDrake = false;
+      this.player.position.copy(this._dinoExitPos);
+      this.player.velocity.set(0, 3.5, 0);
+      this.player.isGrounded = false;
+      this.player.setVisible(true);
+      this.pushNotification(
+        prev ? `Dismounted ${prev.spec.name}.` : 'Dismounted creature.',
+        'info'
+      );
+      this.emitHud();
+      return;
+    }
+    if (this.vehicles.playerVehicle || this.insideInterior || this.kingKong.isRidden || this.rockDrake.isRidden) return;
+    const dino =
+      target ||
+      this.dinos.findNearestRideableDino(
+        this.player.position.x,
+        this.player.position.y,
+        this.player.position.z
+      );
+    if (!dino) return;
+    if (this.dinos.mountDino(dino, this.audio)) {
+      this.player.isRidingDrake = true;
+      const abilityHints = [
+        `LMB ${dino.spec.primaryLabel}`,
+        `RMB ${dino.spec.secondaryLabel}`,
+        dino.spec.specialLabel ? `Q ${dino.spec.specialLabel}` : null,
+        dino.spec.ultLabel ? `R ${dino.spec.ultLabel}` : null,
+        'F Dismount',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      this.pushNotification(`MOUNTED ${dino.spec.name.toUpperCase()}! ${abilityHints}`, 'success');
+      this.emitHud();
+    }
+  }
+
+  public triggerDinoPrimary(): boolean {
+    if (!this.dinos.mountedDino) return false;
+    this.audio.unlock();
+    return this.dinos.triggerPrimaryAction(this.cameraCtrl, this.world, this.audio, this.vfx);
+  }
+
+  public triggerDinoSecondary(): boolean {
+    if (!this.dinos.mountedDino) return false;
+    this.audio.unlock();
+    return this.dinos.triggerSecondaryAction(this.cameraCtrl, this.world, this.audio, this.vfx);
+  }
+
+  public triggerDinoSpecial(): boolean {
+    if (!this.dinos.mountedDino) return false;
+    this.audio.unlock();
+    const ok = this.dinos.triggerSpecialAction(this.input, this.cameraCtrl, this.audio, this.vfx);
+    if (ok) this.emitHud();
+    return ok;
+  }
+
+  public triggerDinoUlt(): boolean {
+    if (!this.dinos.mountedDino) return false;
+    this.audio.unlock();
+    const ok = this.dinos.triggerUltAction(this.cameraCtrl, this.audio, this.vfx);
+    if (ok) this.emitHud();
+    return ok;
+  }
+
+  public triggerWebZipAction() {
+    if (this.vehicles.playerVehicle || this.insideInterior || this.kingKong.isRidden || this.godzilla.isRidden || this.rockDrake.isRidden || this.dinos.mountedDino) return;
+    this.audio.unlock();
+    this.player.triggerWebZip(
+      this.cameraCtrl.yaw,
+      this.cameraCtrl.pitch,
+      this.world,
+      this.audio,
+      this.kingKong.getWebTargetPoint()
+    );
   }
 
   public spawnVehicleFromPhone(specId: string, colorHex?: string): { ok: boolean; message: string } {
@@ -466,6 +1587,8 @@ export class GameEngine {
     this.input.crouch = false;
     this.input.aim = false;
     this.input.fire = false;
+    this.input.webSwing = false;
+    this.input.webZip = false;
     this.isMouseDragging = false;
     this.activeLookTouchId = null;
   }
@@ -495,23 +1618,36 @@ export class GameEngine {
       this.callbacks.onTogglePause();
       return;
     }
-    if ((code === 'Tab' || code === 'KeyM' || code === 'KeyI') && !this.paused && !this.modalOpen) {
+    // Zero-Conflict Menu Keys: [Tab] = iPhone Duo, [\] = Fold/Unfold Duo, [M] = Full Map, [I] = Inventory
+    if (code === 'Tab' && !this.paused && !this.modalOpen) {
       e.preventDefault();
       this.callbacks.onTogglePhone();
       return;
     }
-    if (code === 'KeyF' && this.phoneOpen && !this.paused && !this.modalOpen) {
+    if (code === 'Backslash' && this.phoneOpen && !this.paused && !this.modalOpen) {
       e.preventDefault();
       this.callbacks.onTogglePhoneFold?.();
       return;
     }
-    if (code === 'KeyH' && !this.paused && !this.modalOpen) {
-      this.callbacks.onToggleZen();
+    if (code === 'KeyM' && !this.paused && (!this.modalOpen || this.phoneOpen)) {
+      e.preventDefault();
+      this.callbacks.onToggleMap();
+      return;
+    }
+    if (code === 'KeyI' && !this.paused && (!this.modalOpen || this.phoneOpen)) {
+      e.preventDefault();
+      this.callbacks.onToggleInventory();
+      return;
+    }
+    if (code === 'F9' && !this.paused && this.multiplayer.isInRoom()) {
+      e.preventDefault();
+      this.callbacks.onToggleScoreboard?.();
       return;
     }
 
     if (this.paused || this.modalOpen) return;
 
+    // Complete 1-to-1 Zero-Conflict Keyboard Dispatch (Every letter A-Z & symbol has ONE dedicated action)
     switch (code) {
       case 'KeyW':
       case 'ArrowUp':
@@ -535,78 +1671,219 @@ export class GameEngine {
         break;
       case 'Space':
         e.preventDefault();
+        if (
+          !this.input.jump &&
+          !this.vehicles.playerVehicle &&
+          !this.dinos.mountedDino &&
+          !this.rockDrake.isRidden &&
+          !this.godzilla.isRidden &&
+          !this.kingKong.isRidden &&
+          !this.insideInterior &&
+          this.avengers.activeSuit !== 'none' &&
+          !this.player.isGrounded
+        ) {
+          const suitSpec = this.avengers.getCurrentSpec();
+          if (suitSpec?.canFly) {
+            this.toggleSuitFlight();
+          }
+        }
         this.input.jump = true;
         break;
       case 'KeyC':
-        if (this.vehicles.playerVehicle && !this.vehicles.playerVehicle.spec.isAircraft) {
-          this.cycleCameraMode();
-        } else {
+        // [C] = Crouch / Prone on foot ONLY
+        if (!this.vehicles.playerVehicle) {
           this.input.crouch = true;
         }
         break;
+      case 'ControlLeft':
+        // [Left Ctrl] = Duck Below Dashboard in vehicle ONLY
+        if (this.vehicles.playerVehicle && !this.vehicles.playerVehicle.spec.isAircraft) {
+          this.toggleDashboardDuck();
+        }
+        break;
       case 'KeyL':
+        // [L] = Aircraft Landing Gear ONLY
         if (this.vehicles.playerVehicle?.spec.isAircraft) {
           const down = this.vehicles.toggleLandingGear();
           this.audio.playUIClick('click');
           this.pushNotification(`Landing Gear: ${down ? 'EXTENDED' : 'RETRACTED'}`, 'info');
         }
         break;
+      case 'Semicolon':
+        // [;] = Partner Affection / Hug ONLY
+        if (!this.vehicles.playerVehicle) {
+          this.triggerPartnerAffection();
+        }
+        break;
       case 'KeyP':
+        // [P] = Cycle Camera View ONLY
         this.cycleCameraMode();
         break;
       case 'KeyB':
+        // [B] = Toggle Disguise Mask ONLY
+        this.toggleDisguiseMask();
+        break;
+      case 'BracketRight':
+        // []] = Cycle Car Radio Station ONLY
         this.cycleRadioStation();
         break;
       case 'KeyV':
+        // [V] = Spider-Man Web Zip ONLY
         if (!this.vehicles.playerVehicle) {
-          if (this.player.triggerDodgeRoll(this.cameraCtrl.yaw)) {
-            this.audio.playFootstep();
-          }
+          this.triggerWebZipAction();
         }
         break;
-      case 'KeyX':
+      case 'KeyH':
+        // [H] = Vehicle Horn ONLY
         if (this.vehicles.playerVehicle) {
           this.audio.playHorn();
           this.npcs.alertNearbyNPCs(this.player.position.x, this.player.position.z, 18);
         }
         break;
+      case 'KeyX':
+        // [X] = Throw Quick Frag Grenade ONLY
+        if (!this.vehicles.playerVehicle) {
+          this.throwQuickGrenade();
+        }
+        break;
       case 'KeyG':
+        // [G] = Toggle Emotes Bar ONLY
         if (!this.vehicles.playerVehicle) {
           this.callbacks.onToggleEmotes();
         }
         break;
       case 'KeyQ':
+        // [Q] = Dino Special Ability OR Godzilla Nuclear Pulse OR Avengers Signature OR Spider-Man Web Swing
+        if (this.dinos.mountedDino) {
+          this.triggerDinoSpecial();
+        } else if (this.godzilla.isRidden) {
+          this.triggerGodzillaPulse();
+        } else if (!this.vehicles.playerVehicle && !this.insideInterior && this.avengers.activeSuit !== 'none' && this.weapons.equipped === 'unarmed') {
+          this.triggerSuitPower('signature');
+        } else if (!this.vehicles.playerVehicle) {
+          this.input.webSwing = true;
+        }
+        break;
+      case 'BracketLeft':
+        // [[] = Switch Aim Shoulder ONLY
+        if (!this.vehicles.playerVehicle) {
+          this.toggleShoulder();
+        }
+        break;
+      case 'KeyZ':
+        // [Z] = Focus Mode (Bullet Time / Dead Eye) ONLY
+        e.preventDefault();
+        this.toggleFocus();
+        break;
+      case 'KeyN':
+        // [N] = Switch Protagonist ONLY
+        this.switchProtagonist();
+        break;
+      case 'KeyJ':
+        // [J] = Hyper-Driver / Chauffeur Auto-Drive ONLY
         if (this.vehicles.playerVehicle) {
-          this.tryFireVehicleWeapon();
+          this.toggleChauffeurDrive();
+        } else if (this.customWaypoint) {
+          this.startAutoDriveToWaypoint(this.customWaypoint.x, this.customWaypoint.z, this.customWaypoint.label);
         } else {
-          this.input.aim = true;
+          this.pushNotification('Set a destination on Map [M], then press [J] for High-Speed Hyper-Driver!', 'info');
+        }
+        break;
+      case 'Equal':
+        // [=] = Summon Sheru Bhai Rolls-Royce VIP ONLY
+        this.summonSheruRollsRoyce();
+        break;
+      case 'KeyO':
+        // [O] = Toggle Vehicle Doors / Hood ONLY
+        if (this.vehicles.playerVehicle) {
+          this.toggleVehicleDoors();
         }
         break;
       case 'KeyT':
+        // [T] = Open Vehicle Trunk Storage ONLY
+        if (!this.vehicles.playerVehicle && !this.insideInterior) {
+          if (!this.openNearVehicleTrunk()) {
+            this.pushNotification('Stand near the back of a car to open its trunk [T].', 'info');
+          }
+        }
+        break;
+      case 'Comma':
+        // [,] = Rob Store Register / Vault ONLY
         this.handleRobAttempt();
         break;
-      case 'KeyK':
+      case 'Period':
+        // [.] = Pickpocket Nearby NPC ONLY
         this.handlePickpocketAttempt();
         break;
+      case 'KeyK':
+        // [K] = Summon Friendly King Kong ONLY
+        this.callKingKong();
+        break;
       case 'KeyE':
-        if (this.vehicles.playerVehicle && !this.currentPrompt) {
-          this.handleExitVehicle();
-        } else {
+        // [E] = Primary World Interact & Mount/Dismount Rock Drake / Godzilla
+        if (this.rockDrake.isRidden) {
+          this.mountOrDismountDrake();
+        } else if (this.godzilla.isRidden) {
+          this.mountOrDismountGodzilla();
+        } else if (!this.kingKong.isRidden) {
           this.handleInteract();
         }
         break;
       case 'KeyF':
-        this.handleExitVehicle();
+        // [F] = Universal Instant Dino / Godzilla / Kong Riding & Dismounting / Vehicle Enter & Exit
+        if (this.dinos.mountedDino) {
+          this.mountOrDismountDino();
+        } else if (this.rockDrake.isRidden) {
+          this.mountOrDismountDrake();
+        } else if (this.godzilla.isRidden) {
+          this.mountOrDismountGodzilla();
+        } else if (this.kingKong.isRidden) {
+          this.mountOrDismountKong();
+        } else if (this.vehicles.playerVehicle) {
+          this.handleExitVehicle();
+        } else {
+          const nearDino = !this.insideInterior
+            ? this.dinos.findNearestRideableDino(this.player.position.x, this.player.position.y, this.player.position.z)
+            : null;
+          const distGodzilla = !this.insideInterior
+            ? Math.hypot(this.godzilla.position.x - this.player.position.x, this.godzilla.position.z - this.player.position.z)
+            : 9999;
+          if (nearDino) {
+            this.mountOrDismountDino(nearDino);
+          } else if (distGodzilla < 18.5) {
+            this.mountOrDismountGodzilla();
+          } else if (this.currentPrompt?.actionType === 'enter_vehicle') {
+            this.handleInteract();
+          } else {
+            const nearVeh = this.vehicles.findNearestVehicle(this.player.position.x, this.player.position.z, 5.2);
+            if (nearVeh) {
+              this.currentPrompt = {
+                key: 'F',
+                label: `Enter ${nearVeh.spec.name}`,
+                actionType: 'enter_vehicle',
+                targetId: nearVeh.id,
+              };
+              this.handleInteract();
+            }
+          }
+        }
         break;
       case 'KeyR':
-        if (this.weapons.startReload()) {
+        // [R] = Dino Ultimate OR Avengers Suit Ultimate OR Reload Weapon
+        if (this.dinos.mountedDino) {
+          this.triggerDinoUlt();
+        } else if (!this.vehicles.playerVehicle && !this.insideInterior && this.avengers.activeSuit !== 'none' && this.weapons.equipped === 'unarmed') {
+          this.triggerSuitPower('ultimate');
+        } else if (this.weapons.startReload()) {
           this.pushNotification('Reloading weapon...', 'info');
         }
         break;
       case 'KeyY':
+        // [Y] = Toggle Crew / Bodyguards Mode ONLY
         this.toggleCrewMode();
         break;
       case 'KeyU':
+        // [U] = Regroup Crew / Bodyguards ONLY
         this.regroupCrew();
         break;
       case 'Digit1':
@@ -626,6 +1903,14 @@ export class GameEngine {
         break;
       case 'Digit6':
         this.selectWeapon('rifle');
+        break;
+      case 'Digit7':
+        // [7] = Summon ARK Rock Drake Mount
+        this.callRockDrake();
+        break;
+      case 'Digit8':
+        // [8] = Summon Rideable Godzilla Kaiju
+        this.callGodzilla();
         break;
     }
   }
@@ -659,6 +1944,7 @@ export class GameEngine {
         this.input.crouch = false;
         break;
       case 'KeyQ':
+        this.input.webSwing = false;
         this.input.aim = false;
         break;
     }
@@ -674,7 +1960,6 @@ export class GameEngine {
       this.isMouseDragging = true;
       this.lastPointerX = e.clientX;
       this.lastPointerY = e.clientY;
-      // Request pointer lock on desktop if not locked (respecting browser exit cooldown & phone open state)
       if (
         !this.isMobileDevice &&
         !this.phoneOpen &&
@@ -696,12 +1981,42 @@ export class GameEngine {
       if (!this.phoneOpen) {
         if (this.vehicles.playerVehicle) {
           this.tryFireVehicleWeapon();
+        } else if (this.dinos.mountedDino) {
+          this.triggerDinoPrimary();
+        } else if (this.rockDrake.isRidden) {
+          this.triggerDrakeDash();
+        } else if (this.godzilla.isRidden) {
+          this.triggerGodzillaBreath();
+        } else if (this.kingKong.isRidden) {
+          this.triggerKongSmash();
         } else if (!this.insideInterior) {
-          this.input.fire = true;
+          if (this.weapons.equipped === 'unarmed') {
+            if (this.avengers.activeSuit !== 'none') {
+              this.triggerSuitPower('primary');
+            } else {
+              this.triggerWebZipAction();
+            }
+          } else {
+            this.input.fire = true;
+          }
         }
       }
     } else if (e.button === 2 && !this.phoneOpen) {
-      this.input.aim = true;
+      if (this.dinos.mountedDino) {
+        this.triggerDinoSecondary();
+      } else if (this.rockDrake.isRidden) {
+        this.triggerDrakeClimbToggle();
+      } else if (this.godzilla.isRidden) {
+        this.triggerGodzillaPulse();
+      } else if (!this.vehicles.playerVehicle && !this.insideInterior && this.weapons.equipped === 'unarmed') {
+        if (this.avengers.activeSuit !== 'none') {
+          this.triggerSuitPower('signature');
+        } else {
+          this.input.webSwing = true;
+        }
+      } else {
+        this.input.aim = true;
+      }
     }
   }
 
@@ -712,6 +2027,7 @@ export class GameEngine {
       this.input.fire = false;
     } else if (e.button === 2) {
       this.input.aim = false;
+      this.input.webSwing = false;
     }
   }
 
@@ -798,10 +2114,12 @@ export class GameEngine {
   public triggerSecondaryAction() {
     if (!this.started || this.paused || this.modalOpen) return;
     this.audio.unlock();
-    if (this.currentPrompt?.secondaryKey === 'T') {
+    if (this.currentPrompt?.secondaryKey === ',') {
       this.handleRobAttempt();
-    } else if (this.currentPrompt?.secondaryKey === 'K') {
+    } else if (this.currentPrompt?.secondaryKey === '.') {
       this.handlePickpocketAttempt();
+    } else if (this.currentPrompt?.secondaryKey === 'T') {
+      this.openNearVehicleTrunk();
     }
   }
 
@@ -873,6 +2191,23 @@ export class GameEngine {
     this.tryFireVehicleWeapon();
   }
 
+  public triggerHyperDriverToWaypoint(): boolean {
+    if (!this.started || this.paused || this.modalOpen) return false;
+    this.audio.unlock();
+    const veh = this.vehicles.playerVehicle;
+    if (veh && veh.chauffeurActive) {
+      veh.chauffeurActive = false;
+      this.pushNotification('Hyper-Driver Autopilot disengaged.', 'info');
+      this.emitHud();
+      return false;
+    }
+    if (this.customWaypoint) {
+      return this.startAutoDriveToWaypoint(this.customWaypoint.x, this.customWaypoint.z, this.customWaypoint.label);
+    }
+    this.pushNotification('Pin a destination on the Map first to launch Hyper-Driver!', 'warning');
+    return false;
+  }
+
   private onWheel(e: WheelEvent) {
     if (!this.started || this.paused || this.modalOpen || this.vehicles.playerVehicle) return;
     const next = this.weapons.cycleWeapon(e.deltaY > 0 ? 1 : -1);
@@ -883,20 +2218,13 @@ export class GameEngine {
   private onResize() {
     const w = this.container.clientWidth || window.innerWidth;
     const h = this.container.clientHeight || window.innerHeight;
-    const pr = this.renderer.getPixelRatio();
     this.cameraCtrl.resize(w, h);
     this.renderer.setSize(w, h);
-    const rw = Math.max(1, Math.floor(w * pr));
-    const rh = Math.max(1, Math.floor(h * pr));
     if (this.composer) {
+      const pr = this.renderer.getPixelRatio();
       this.composer.setPixelRatio(pr);
       this.composer.setSize(w, h);
-    }
-    if (this.postPass) {
-      this.postPass.setSize(rw, rh);
-    }
-    if (this.smaaPass) {
-      this.smaaPass.setSize(rw, rh);
+      this.postPass?.setSize(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)));
     }
   }
 
@@ -966,6 +2294,22 @@ export class GameEngine {
 
   public teleportToDistrict(x: number, y: number, z: number, yaw: number, name: string) {
     if (this.vehicles.playerVehicle) this.handleExitVehicle();
+    if (this.dinos.mountedDino) this.mountOrDismountDino();
+    if (this.rockDrake.isRidden) {
+      this.rockDrake.dismount(this._drakeExitPos);
+      this.player.isRidingDrake = false;
+    }
+    if (this.godzilla.isRidden) {
+      this.godzilla.dismount(this._godzillaExitPos);
+      this.player.isRidingKong = false;
+    }
+    if (this.kingKong.isRidden) {
+      this.kingKong.dismount(this._kongExitPos);
+      this.player.isRidingKong = false;
+    }
+    this.avengers.isFlying = false;
+    this.weather.setNightVision(false);
+    this.player.setVisible(true);
     this.insideInterior = null;
     this.world.interiorGroup.visible = false;
     this.world.worldGroup.visible = true;
@@ -982,6 +2326,113 @@ export class GameEngine {
     }
     this.audio.playUIClick('click');
     this.pushNotification(`Deployed to ${name}`, 'info');
+    this.emitHud();
+  }
+
+  public launchPreset(presetId: QuickLaunchPresetId) {
+    this.audio.unlock();
+    if (this.vehicles.playerVehicle) this.handleExitVehicle();
+    if (this.dinos.mountedDino) this.mountOrDismountDino();
+    if (this.rockDrake.isRidden) {
+      this.rockDrake.dismount(this._drakeExitPos);
+      this.player.isRidingDrake = false;
+    }
+    if (this.godzilla.isRidden) {
+      this.godzilla.dismount(this._godzillaExitPos);
+      this.player.isRidingKong = false;
+    }
+    if (this.kingKong.isRidden) {
+      this.kingKong.dismount(this._kongExitPos);
+      this.player.isRidingKong = false;
+    }
+    this.avengers.isFlying = false;
+    this.weather.setNightVision(false);
+    this.insideInterior = null;
+    this.world.interiorGroup.visible = false;
+    this.world.worldGroup.visible = true;
+    this.vfx.setVisible(true);
+    this.physics.setVisible(true);
+    this.player.setVisible(true);
+
+    let x = 152;
+    let y = 0;
+    let z = 18;
+    let yaw = Math.PI / 2;
+    let label = 'Vice City Neon Boardwalk';
+
+    if (presetId === 'vice_hustle') {
+      if (this.avengers.activeSuit !== 'none') this.equipAvengersSuit('none');
+      this.player.switchProtagonist('spiderman');
+      this.startMission('story_01_arrival');
+    } else if (presetId === 'avengers_patrol') {
+      x = 395;
+      y = 0.2;
+      z = -454;
+      yaw = Math.PI;
+      label = 'Avengers Tower Stark Armory';
+      this.equipAvengersSuit('iron_man');
+      this.startMission('campaign_02_stark_avenger');
+    } else if (presetId === 'kerala_hypertrack') {
+      x = 1278;
+      y = 1.4;
+      z = -60;
+      yaw = Math.PI / 2;
+      label = 'Kerala BJP Emporium & Kochi Port';
+      if (this.avengers.activeSuit !== 'none') this.equipAvengersSuit('none');
+      this.startMission('campaign_01_avengers_kerala');
+    } else if (presetId === 'fjordur_drake') {
+      x = 1355;
+      y = 5.5;
+      z = -725;
+      yaw = Math.PI * 0.25;
+      label = 'Fjordur — Vardiland Rock Drake Ridge';
+      if (this.avengers.activeSuit !== 'none') this.equipAvengersSuit('none');
+      this.startMission('campaign_03_fjordur_runes');
+    } else if (presetId === 'titan_clash') {
+      x = 665;
+      y = 0.2;
+      z = -165;
+      yaw = Math.PI;
+      label = 'Titan Kaiju Arena';
+      if (this.avengers.activeSuit !== 'none') this.equipAvengersSuit('none');
+    } else if (presetId === 'sheru_drift') {
+      x = 820;
+      y = 0;
+      z = -560;
+      yaw = Math.PI;
+      label = 'Apex Pro Drift Arena';
+      if (this.avengers.activeSuit !== 'none') this.equipAvengersSuit('none');
+      this.player.switchProtagonist('sheru_bhai');
+      this.npcs.setSheruBodyguardMode(true, x, z, yaw, this.world);
+      this.startMission('campaign_04_apex_grand_tour');
+    }
+
+    const gy = Math.max(y, this.world.groundHeightAt(x, z));
+    this.player.teleport(x, gy, z, yaw);
+    this.cameraCtrl.yaw = yaw + Math.PI;
+    this.cameraCtrl.pitch = 0.04;
+    this.cameraCtrl.snapTo(this.player.position);
+
+    if (presetId === 'kerala_hypertrack') {
+      this.vehicles.spawnVehicleNearPlayer('apex_mach10000', x, z, yaw, this.world, '#06b6d4');
+    } else if (presetId === 'sheru_drift') {
+      this.vehicles.spawnVehicleNearPlayer('drift_skyline', x, z, yaw, this.world, '#f59e0b');
+      this.vehicles.summonRollsRoyce(x, z, yaw, this.world);
+    } else if (presetId === 'fjordur_drake') {
+      this.rockDrake.callToPlayer(x, gy, z, this.world, this.audio);
+    } else if (presetId === 'titan_clash') {
+      this.startTitanArenaMatch();
+    } else if (!this.vehicles.findNearestVehicle(x, z, 24)) {
+      this.vehicles.spawnVehicleNearPlayer('solaris_gt', x, z, yaw, this.world, '#06b6d4');
+    }
+
+    if (this.npcs.crewMode === 'follow') {
+      this.npcs.regroupCrew(x, z, yaw, this.world);
+    }
+    this.startGame();
+    this.saveGame(false);
+    this.pushNotification(`Quick-Launch: ${label}`, 'success');
+    this.callbacks.onStateMutated();
     this.emitHud();
   }
 
@@ -1106,20 +2557,36 @@ export class GameEngine {
       }
     }
     this.npcs.alertNearbyNPCs(hitX, hitZ, 45);
-    this.police.reportIncident(isTank ? 40 : 28, (msg) => this.pushNotification(msg, 'warning'));
+    this.world.neonBoardwalk.knockPropsInRadius(hitX, hitZ, 12, dirX * 12, dirZ * 12);
+    this.reportStreetAction(isTank ? 2.0 : 1.5, 'heavy ordnance blast', `Massive blast spotted near ${this.world.getDistrictAt(hitX, hitZ).name}! #SolanaBayLive`);
+
+    if (this.multiplayer.isInRoom() && this.multiplayer.status === 'playing') {
+      const hitRemotes = this.remotePlayers.findPlayersInRadius(hitX, hitY, hitZ, 12);
+      const primaryTarget = hitRemotes[0];
+      this.multiplayer.fireShot({
+        weapon: isTank ? 'tank_cannon' : 'aircraft_cannon',
+        suit: this.avengers.activeSuit,
+        origin: [v.x, v.y + 1.8, v.z],
+        dir: [dirX, dirY, dirZ],
+        hitPoint: [hitX, hitY, hitZ],
+        targetId: primaryTarget?.id,
+        isArea: true,
+        radius: 12,
+      });
+    }
   }
 
   private handlePickpocketAttempt() {
     if (this.vehicles.playerVehicle || this.insideInterior) return;
     const res = this.npcs.pickpocketNearestNPC(this.player.position.x, this.player.position.z, 3.6);
     if (!res) {
-      this.pushNotification('Move closer to a pedestrian to pickpocket [K].', 'info');
+      this.pushNotification('Move closer to a pedestrian to pickpocket [.].', 'info');
       return;
     }
     this.economy.addDirtyLoot(res.cash);
     this.audio.playCashSteal();
     this.pushNotification(`Pickpocketed $${res.cash} from ${res.npc.name}! Fence at Bayside Pawn.`, 'success');
-    this.police.reportIncident(14, (msg) => this.pushNotification(msg, 'warning'));
+    this.reportStreetAction(0.7, 'street pickpocket');
     this.callbacks.onStateMutated();
     this.emitHud();
   }
@@ -1176,7 +2643,11 @@ export class GameEngine {
     };
     this.heistCooldowns.set(shopId, 90);
     this.audio.playHeistAlarm();
-    this.police.reportIncident(maxLoot >= 5000 ? 60 : 34, (msg) => this.pushNotification(msg, 'warning'));
+    this.reportStreetAction(
+      maxLoot >= 5000 ? 2.2 : 1.3,
+      `${shopName} register heist`,
+      `Wild heist going down at ${shopName} right now! Crowd pulling out phones! #ViceBoardwalk`
+    );
     this.pushNotification(`ALARM TRIGGERED at ${shopName}! Hold position to crack the loot.`, 'warning');
     this.emitHud();
   }
@@ -1186,27 +2657,112 @@ export class GameEngine {
     const p = this.currentPrompt;
     this.audio.unlock();
 
+    if (p.actionType === 'open_trunk') {
+      this.openNearVehicleTrunk();
+      return;
+    }
+
+    if (p.actionType === 'refuel_vehicle') {
+      this.refuelActiveVehicle();
+      return;
+    }
+
+    if (p.actionType === 'alley_disguise') {
+      this.quickAlleyDisguiseSwap();
+      return;
+    }
+
+    if (p.actionType === 'ride_kong') {
+      this.mountOrDismountKong();
+      return;
+    }
+
+    if (p.actionType === 'ride_godzilla') {
+      this.mountOrDismountGodzilla();
+      return;
+    }
+
+    if (p.actionType === 'ride_drake') {
+      this.mountOrDismountDrake();
+      return;
+    }
+
+    if (p.actionType === 'ride_dino') {
+      const target = this.dinos.dinos.find((d) => d.id === p.targetId);
+      this.mountOrDismountDino(target);
+      return;
+    }
+
+    if (p.actionType === 'equip_suit') {
+      const suitId = p.targetId as AvengersSuitId;
+      this.equipAvengersSuit(suitId);
+      return;
+    }
+
+    if (p.actionType === 'arena_control') {
+      this.startTitanArenaMatch();
+      return;
+    }
+
+    if (p.actionType === 'board_train') {
+      const target = this.world.getTrainFastTravelTarget(this.player.position.x, this.player.position.z);
+      if (target) {
+        this.player.teleport(target.x, target.y, target.z, 0);
+        this.cameraCtrl.snapTo(this.player.position);
+        this.audio.playUIClick('mission');
+        this.pushNotification(`Express Train arrived at ${target.destinationName}!`, 'success');
+        this.emitHud();
+      }
+      return;
+    }
+
+    if (p.actionType === 'kerala_chaya') {
+      const isDileeshan = p.targetId === 'dileeshan';
+      const cost = isDileeshan ? 20 : 15;
+      this.economy.spend(
+        cost,
+        isDileeshan ? "Dileeshan's Chaya & Pazhampori" : 'Milma Chaya & Peda'
+      );
+      this.player.health = this.player.maxHealth;
+      this.player.stamina = this.player.maxStamina;
+      this.player.hunger = this.player.maxHunger;
+      this.player.overheal = Math.min(this.player.maxOverheal, this.player.overheal + (isDileeshan ? 35 : 28));
+      this.player.fatigue = Math.max(0, this.player.fatigue - 25);
+      this.audio.playUIClick('purchase');
+      this.pushNotification(
+        isDileeshan
+          ? "Dileeshan's Chaya: Hot Samovar Chaya & crispy Pazhampori! Full Health + Overheal boost!"
+          : 'Milma Booth: Fresh Milma Chaya, Peda & chilled Sip-Up! Full Health + Overheal boost!',
+        'success'
+      );
+      this.emitHud();
+      return;
+    }
+
     if (p.actionType === 'enter_vehicle') {
       const v = this.vehicles.vehicles.find((veh) => veh.id === p.targetId);
       if (v) {
         const wasTraffic = v.isTraffic;
-        const wasPoliceOrMil = v.isPolice || v.isMilitary;
         if (wasTraffic) {
           this.npcs.ejectDriverNear(v.x, v.z, v.yaw);
         }
         this.vehicles.enterVehicle(v);
         this.player.setVisible(false);
         this.audio.playUIClick('door');
+        const swapMsg = this.streetRep.onVehicleSwapped(v.id);
         const hint = v.spec.isAircraft
           ? 'W/S Throttle · Space/C Pitch · A/D Roll · L Gear · F Exit'
           : v.spec.category === 'tank'
           ? 'Left Click / Q Fire Cannon · WASD Drive · F Exit'
-          : 'Press F to exit · Space Drift · Shift Nitro';
-        this.pushNotification(`${wasTraffic ? 'Hijacked' : 'Entered'} ${v.spec.name}! ${hint}`, 'info');
-        if (wasPoliceOrMil) {
-          this.police.reportIncident(v.isMilitary ? 65 : 38, (msg) => this.pushNotification(msg, 'warning'));
-        } else if (wasTraffic) {
-          this.police.reportIncident(22, (msg) => this.pushNotification(msg, 'warning'));
+          : 'Space Drift · Shift Nitro · O Doors · F Exit';
+        this.pushNotification(
+          swapMsg
+            ? `${wasTraffic ? 'Hijacked' : 'Entered'} ${v.spec.name}! ${swapMsg}`
+            : `${wasTraffic ? 'Hijacked' : 'Entered'} ${v.spec.name}! ${hint}`,
+          swapMsg ? 'success' : 'info'
+        );
+        if (wasTraffic) {
+          this.reportStreetAction(1.1, `carjacking a ${v.spec.name}`, `Someone just jumped into a ${v.spec.name} right in traffic! #SolanaBay`);
         }
       }
       return;
@@ -1216,9 +2772,23 @@ export class GameEngine {
       const id = p.targetId as InteriorId;
       const cfg = this.world.interiors.get(id);
       if (cfg) {
-        if (this.vehicles.playerVehicle) {
-          this.handleExitVehicle();
+        if (this.vehicles.playerVehicle) this.handleExitVehicle();
+        if (this.dinos.mountedDino) this.mountOrDismountDino();
+        if (this.rockDrake.isRidden) {
+          this.rockDrake.dismount(this._drakeExitPos);
+          this.player.isRidingDrake = false;
         }
+        if (this.godzilla.isRidden) {
+          this.godzilla.dismount(this._godzillaExitPos);
+          this.player.isRidingKong = false;
+        }
+        if (this.kingKong.isRidden) {
+          this.kingKong.dismount(this._kongExitPos);
+          this.player.isRidingKong = false;
+        }
+        this.avengers.isFlying = false;
+        this.weather.setNightVision(false);
+        this.player.setVisible(true);
         this.insideInterior = id;
         this.world.worldGroup.visible = false;
         this.world.interiorGroup.visible = true;
@@ -1278,14 +2848,57 @@ export class GameEngine {
     if (p.actionType === 'open_shop' || p.actionType === 'open_bank' || p.actionType === 'open_atm') {
       // Special interior counters (Hospital & Police Precinct)
       if (p.targetId === 'hospital_heal') {
-        if (this.economy.spend(100, 'Solana General Medical Care')) {
+        if (this.economy.spend(100, 'Solana General Reception Triage')) {
           this.player.health = this.player.maxHealth;
-          this.player.hunger = Math.max(this.player.hunger, 80);
+          this.player.hunger = Math.max(this.player.hunger, 85);
           this.audio.playUIClick('purchase');
-          this.pushNotification('Full medical care completed — Health restored to 100%.', 'success');
+          this.pushNotification('Triage complete — Health restored to 100%.', 'success');
           this.callbacks.onStateMutated();
         } else {
-          this.pushNotification('Need $100 for hospital care.', 'warning');
+          this.pushNotification('Need $100 for hospital triage care.', 'warning');
+        }
+        return;
+      }
+      if (p.targetId === 'hospital_doctor') {
+        if (this.economy.spend(180, 'Solana General Attending Physician Consultation')) {
+          this.player.health = this.player.maxHealth;
+          this.player.stamina = this.player.maxStamina;
+          this.player.hunger = 100;
+          this.player.overheal = Math.max(this.player.overheal, 20);
+          this.audio.playUIClick('purchase');
+          this.pushNotification('Attending Doctor checkup complete — Health, Stamina & Overheal restored!', 'success');
+          this.callbacks.onStateMutated();
+        } else {
+          this.pushNotification('Need $180 for Attending Physician consultation.', 'warning');
+        }
+        return;
+      }
+      if (p.targetId === 'hospital_surgery') {
+        if (this.player.stats.maxHealthBonus >= 150) {
+          if (this.economy.spend(400, 'Solana General Surgical Recovery Boost')) {
+            this.player.health = this.player.maxHealth;
+            this.player.overheal = this.player.maxOverheal;
+            this.audio.playUIClick('purchase');
+            this.pushNotification('Peak surgical augmentation reached — Full Health & Max Overheal applied!', 'success');
+            this.callbacks.onStateMutated();
+          } else {
+            this.pushNotification('Need $400 for surgical recovery boost.', 'warning');
+          }
+          return;
+        }
+        if (this.economy.spend(2500, 'Solana General Executive Vitality Surgery')) {
+          this.player.stats.maxHealthBonus = Math.min(150, this.player.stats.maxHealthBonus + 25);
+          this.player.health = this.player.maxHealth;
+          this.player.overheal = this.player.maxOverheal;
+          this.audio.playUIClick('purchase');
+          this.pushNotification(
+            `Executive Surgery successful! Permanent Max Health increased to ${Math.round(this.player.maxHealth)} HP!`,
+            'success'
+          );
+          this.saveGame();
+          this.callbacks.onStateMutated();
+        } else {
+          this.pushNotification('Need $2,500 for Executive Max-HP Surgery.', 'warning');
         }
         return;
       }
@@ -1358,19 +2971,41 @@ export class GameEngine {
           return {
             key: 'E',
             label: cfg.counterActionLabel,
-            secondaryKey: canRob ? 'T' : undefined,
+            secondaryKey: canRob ? ',' : undefined,
             secondaryLabel: canRob ? 'Rob Counter / Vault' : undefined,
             actionType: cfg.shopType === 'bank' ? 'open_bank' : 'open_shop',
             targetId: `${cfg.shopType}|${cfg.name}`,
           };
         }
       }
+      if (cfg.extraStations && cfg.extraStations.length > 0) {
+        for (const st of cfg.extraStations) {
+          if (Math.hypot(px - st.x, pz - st.z) < st.radius) {
+            return {
+              key: 'E',
+              label: st.label,
+              actionType: 'open_shop',
+              targetId: st.targetId,
+            };
+          }
+        }
+      }
       return null;
     }
 
-    // If inside vehicle, check Apex Customs Garage or Safehouse Private Garage
+    // If inside vehicle, check Gas Station Refuel Bay OR Custom Garage
     if (this.vehicles.playerVehicle) {
       const v = this.vehicles.playerVehicle;
+      const nearGas = this.world.neonBoardwalk.findNearestGasStation(v.x, v.z);
+      if (nearGas && v.fuel < 96) {
+        const estCost = Math.max(15, Math.round((100 - v.fuel) * 0.65));
+        return {
+          key: 'E',
+          label: `Refuel at ${nearGas.name} ($${estCost})`,
+          actionType: 'refuel_vehicle',
+          targetId: nearGas.id,
+        };
+      }
       if (Math.hypot(v.x - -196, v.z - 104) < 10 || Math.hypot(v.x - 214, v.z - -236) < 10) {
         return {
           key: 'E',
@@ -1382,15 +3017,27 @@ export class GameEngine {
       return null;
     }
 
-    // 1. Check markers (Enterable interiors, Dealership, Hangar, Pawn, Aviation Charter, ATMs)
+    // 0. Shaded Alleyway Disguise Stash (instant outfit swap & heat scrub!)
+    const alley = this.world.neonBoardwalk.isPlayerInAlley(px, pz);
+    if (alley) {
+      return {
+        key: 'E',
+        label: `Swap Disguise in ${alley.name}`,
+        actionType: 'alley_disguise',
+        targetId: alley.id,
+      };
+    }
+
+    // 1. Check markers (Enterable interiors, Dealership, Hangar, Pawn, Aviation Charter, ATMs, BJP Emporium)
     for (const m of this.world.markers) {
       const dist = Math.hypot(px - m.x, pz - m.z);
-      if (dist < 4.6) {
+      const triggerRadius = m.shopType === 'bjp' ? 7.2 : 4.8;
+      if (dist < triggerRadius) {
         if (m.interiorId) {
           return {
             key: 'E',
             label: `Enter ${m.name}`,
-            secondaryKey: m.robbable ? 'T' : undefined,
+            secondaryKey: m.robbable ? ',' : undefined,
             secondaryLabel: m.robbable ? 'Rob Store' : undefined,
             actionType: 'enter_interior',
             targetId: m.interiorId,
@@ -1416,7 +3063,7 @@ export class GameEngine {
           return {
             key: 'E',
             label: `Open ${m.name}`,
-            secondaryKey: m.robbable ? 'T' : undefined,
+            secondaryKey: m.robbable ? ',' : undefined,
             secondaryLabel: m.robbable ? 'Rob Register' : undefined,
             actionType: 'open_shop',
             targetId: `${m.shopType}|${m.name}`,
@@ -1425,25 +3072,131 @@ export class GameEngine {
       }
     }
 
-    // 2. Check nearest vehicle (parked or moving traffic!)
+    // 1B. Check Kerala Chaya Shops (Dileeshan's Chaya & Milma Dairy Booth)
+    const chayaShop = KeralaRegion.getNearbyChayaShop(px, pz);
+    if (chayaShop) {
+      return {
+        key: 'E',
+        label:
+          chayaShop === 'dileeshan'
+            ? "Drink Hot Chaya & Pazhampori at Dileeshan's Chaya ($20)"
+            : 'Grab Milma Chaya, Peda & Sip-Up at Milma Booth ($15)',
+        actionType: 'kerala_chaya',
+        targetId: chayaShop,
+      };
+    }
+
+    // 1B-1. Avengers Tower Stark Armory Suit Pods [E], Titan Arena Console [E], & Railway Express Boarding [E]
+    const suitPod = this.avengers.findNearestSuitPod(px, pz, 3.8);
+    if (suitPod) {
+      return {
+        key: 'E',
+        label:
+          this.avengers.activeSuit === suitPod.suit.id
+            ? `Unequip ${suitPod.suit.name}`
+            : `Equip ${suitPod.suit.name} (${suitPod.suit.alias})`,
+        actionType: 'equip_suit',
+        targetId: this.avengers.activeSuit === suitPod.suit.id ? 'none' : suitPod.suit.id,
+      };
+    }
+
+    if (this.titanArena.isNearConsole(px, pz)) {
+      return {
+        key: 'E',
+        label: this.titanArena.active
+          ? 'Restart SpaceGodzilla vs. King Kong Battle!'
+          : 'Start SpaceGodzilla vs. King Kong Match!',
+        actionType: 'arena_control',
+        targetId: 'titan_arena_console',
+      };
+    }
+
+    const trainPrompt = this.world.getNearestTrainPrompt(px, pz);
+    if (trainPrompt) {
+      return {
+        key: 'E',
+        label: trainPrompt.label,
+        actionType: 'board_train',
+        targetId: trainPrompt.station,
+      };
+    }
+
+    // 1B-2. Universal Instant Dinosaur Riding Prompt [F] (Zero Taming Required!)
+    if (!this.dinos.mountedDino && !this.rockDrake.isRidden && !this.kingKong.isRidden) {
+      const nearDino = this.dinos.findNearestRideableDino(px, this.player.position.y, pz);
+      if (nearDino) {
+        return {
+          key: 'F',
+          label: `Ride ${nearDino.spec.name}`,
+          actionType: 'ride_dino',
+          targetId: nearDino.id,
+        };
+      }
+    }
+
+    // 1C. Check ARK Rock Drake mount prompt!
+    if (!this.rockDrake.isRidden && !this.kingKong.isRidden && !this.dinos.mountedDino) {
+      const distDrake = Math.hypot(this.rockDrake.position.x - px, this.rockDrake.position.z - pz);
+      if (distDrake < 6.5) {
+        return {
+          key: 'E',
+          label: 'Mount Rock Drake',
+          actionType: 'ride_drake',
+          targetId: 'rock_drake',
+        };
+      }
+    }
+
+    // 1D. Check Friendly King Kong mount prompt!
+    if (!this.kingKong.isRidden && !this.rockDrake.isRidden && !this.godzilla.isRidden) {
+      const distKong = Math.hypot(this.kingKong.position.x - px, this.kingKong.position.z - pz);
+      if (distKong < 13.5) {
+        return {
+          key: 'E',
+          label: 'Ride Friendly King Kong',
+          actionType: 'ride_kong',
+          targetId: 'king_kong',
+        };
+      }
+    }
+
+    // 1E. Check Godzilla Titan mount prompt!
+    if (!this.godzilla.isRidden && !this.kingKong.isRidden && !this.rockDrake.isRidden && !this.dinos.mountedDino) {
+      const distGodzilla = Math.hypot(this.godzilla.position.x - px, this.godzilla.position.z - pz);
+      if (distGodzilla < 18.5) {
+        return {
+          key: 'F',
+          label: 'Ride Godzilla (Titanus Gojira)',
+          actionType: 'ride_godzilla',
+          targetId: 'godzilla',
+        };
+      }
+    }
+
+    // 2. Check nearest vehicle (uses dedicated [F] to Enter and [T] for Trunk!)
+    const nearTrunkVeh = this.vehicles.findNearestTrunkVehicle(px, pz, 4.4);
+    this.nearTrunkVehicleId = nearTrunkVeh ? nearTrunkVeh.id : null;
     const nearVeh = this.vehicles.findNearestVehicle(px, pz, 4.9);
     if (nearVeh) {
       const verb = nearVeh.isTraffic ? 'Hijack' : nearVeh.spec.isAircraft ? 'Pilot' : 'Enter';
+      const canTrunk = nearTrunkVeh && !nearVeh.spec.isAircraft && nearVeh.spec.category !== 'motorcycle';
       return {
-        key: 'E',
+        key: 'F',
         label: `${verb} ${nearVeh.spec.name}`,
+        secondaryKey: canTrunk ? 'T' : undefined,
+        secondaryLabel: canTrunk ? 'Open Trunk (Weapons/Loot)' : undefined,
         actionType: 'enter_vehicle',
         targetId: nearVeh.id,
       };
     }
 
-    // 3. Check nearest NPC to talk or pickpocket
+    // 3. Check nearest NPC to talk or pickpocket (dedicated [.] key!)
     const nearNpc = this.npcs.findNearestTalkableNPC(px, pz, 3.8);
     if (nearNpc) {
       return {
         key: 'E',
         label: `Talk to ${nearNpc.name} (${nearNpc.category.replace('_', ' ')})`,
-        secondaryKey: 'K',
+        secondaryKey: '.',
         secondaryLabel: 'Pickpocket',
         actionType: 'talk_npc',
         targetId: nearNpc.id,
@@ -1459,8 +3212,9 @@ export class GameEngine {
     const res = this.economy.buyOutfit(outfitId);
     if (res.ok) {
       this.player.setOutfit(outfitId);
+      const heatMsg = this.streetRep.onOutfitChanged(outfitId);
       this.audio.playUIClick('purchase');
-      this.pushNotification(res.message, 'success');
+      this.pushNotification(heatMsg ? `${res.message} ${heatMsg}` : res.message, 'success');
       this.saveGame();
       this.callbacks.onStateMutated();
     } else {
@@ -1515,8 +3269,27 @@ export class GameEngine {
       if (res.item.shop === 'restaurant' || res.item.shop === 'coffee' || res.item.shop === 'nightclub') {
         this.player.feed(res.item.hungerRestore || 0, res.item.healthRestore || 0, res.item.staminaRestore || 0);
         this.pushNotification(`Enjoyed ${res.item.name} — Vitality & Stamina refreshed!`, 'success');
+      } else if (res.item.shop === 'pharmacy') {
+        this.player.feed(res.item.hungerRestore || 0, res.item.healthRestore || 0, res.item.staminaRestore || 0);
+        if (res.item.id === 'pharmacy_overheal') {
+          this.player.overheal = this.player.maxOverheal;
+        }
+        this.pushNotification(`Applied ${res.item.name} — Clinical vitality & stamina boosted!`, 'success');
+      } else if (res.item.shop === 'bjp') {
+        this.player.feed(res.item.hungerRestore || 0, res.item.healthRestore || 0, res.item.staminaRestore || 0);
+        if (res.item.id === 'bjp_armor_jacket') {
+          this.player.overheal = this.player.maxOverheal;
+        }
+        if (res.item.id === 'bjp_quantum_cell') {
+          this.focusMeter = this.maxFocusCap;
+        }
+        if (res.item.id === 'bjp_hit_spray') {
+          this.useHitSpray(true);
+        } else {
+          this.pushNotification(`Purchased ${res.item.name} at BJP Kerala Mega Emporium!`, 'success');
+        }
       } else {
-        this.pushNotification(`${res.item.name} added to Inventory (TAB).`, 'success');
+        this.pushNotification(`${res.item.name} added to Inventory (I).`, 'success');
       }
       this.audio.playUIClick('purchase');
       this.saveGame();
@@ -1525,6 +3298,94 @@ export class GameEngine {
       this.pushNotification(res.message, 'warning');
     }
     return res;
+  }
+
+  public useHitSpray(fromPurchase = false) {
+    this.player.stamina = Math.min(this.player.maxStamina, this.player.stamina + 30);
+    this.vfx.spawnImpactSparks(
+      this.player.position.x + -Math.sin(this.player.yaw) * 1.4,
+      this.player.position.y + 1.1,
+      this.player.position.z + -Math.cos(this.player.yaw) * 1.4,
+      '#ef4444',
+      18
+    );
+    this.npcs.scatterNPCsInRadius(this.player.position.x, this.player.position.z, 7);
+    this.audio.playNitroWhoosh();
+    this.pushNotification(
+      fromPurchase
+        ? 'BJP Shop: Bought & sprayed HIT Anti-Roach Repellent! Pest zone cleared (+30 Stamina)!'
+        : 'Sprayed HIT Anti-Roach Repellent! All roaches & pests eliminated!',
+      'success'
+    );
+  }
+
+  public equipAvengersSuit(suitId: AvengersSuitId) {
+    const msg = this.avengers.equipSuit(suitId, this.player, this.audio, this.vfx);
+    const spec = this.avengers.getCurrentSpec();
+    this.player.suitJumpMult = spec?.superLeap ? (spec.id === 'hulk' || spec.id === 'hulkbuster' ? 1.85 : 1.4) : 1;
+    this.player.suitSpeedMult = spec ? (spec.id === 'black_panther' || spec.id === 'iron_man' ? 1.32 : 1.15) : 1;
+    if (suitId !== 'none') {
+      this.weapons.equipped = 'unarmed';
+      this.player.setWeaponVisual('unarmed');
+    }
+    this.pushNotification(msg, 'success');
+    this.emitHud();
+  }
+
+  public toggleSuitFlight() {
+    if (this.vehicles.playerVehicle || this.insideInterior) return;
+    const active = this.avengers.toggleFlight(this.player, this.audio);
+    const spec = this.avengers.getCurrentSpec();
+    if (spec?.canFly) {
+      this.pushNotification(active ? `${spec.name}: Flight Thrusters ON!` : `${spec.name}: Flight Disengaged`, 'info');
+    } else if (active && spec?.superLeap) {
+      this.pushNotification(`${spec.name}: Super Leap!`, 'info');
+    }
+    this.emitHud();
+  }
+
+  public triggerSuitPower(kind: 'primary' | 'signature' | 'ultimate') {
+    if (this.vehicles.playerVehicle || this.insideInterior || this.avengers.activeSuit === 'none') return;
+    const onHitKaiju = (x: number, y: number, z: number, r: number, dmg: number) =>
+      this.titanArena.damageArenaKaiju(x, y, z, r, dmg, this.godzilla, this.kingKong, this.vfx);
+    let msg: string | null = null;
+    if (kind === 'primary') {
+      msg = this.avengers.triggerPrimary(this.player, this.cameraCtrl, this.world, this.npcs, this.vehicles, this.dinos, this.audio, this.vfx, onHitKaiju);
+    } else if (kind === 'signature') {
+      msg = this.avengers.triggerSignature(this.player, this.cameraCtrl, this.world, this.npcs, this.vehicles, this.dinos, this.audio, this.vfx, onHitKaiju);
+    } else {
+      msg = this.avengers.triggerUltimate(this.player, this.cameraCtrl, this.world, this.npcs, this.vehicles, this.dinos, this.audio, this.vfx, onHitKaiju);
+    }
+    if (msg) this.pushNotification(msg, 'info');
+    if (this.multiplayer.isInRoom() && this.multiplayer.status === 'playing') {
+      const aimDir = new THREE.Vector3();
+      this.cameraCtrl.camera.getWorldDirection(aimDir).normalize();
+      const origin = this.player.position.clone().add(new THREE.Vector3(0, 1.4, 0));
+      const hit = this.remotePlayers.raycastHit(origin, aimDir, 130);
+      const endPt = hit
+        ? new THREE.Vector3(hit.x, hit.y + 1.1, hit.z)
+        : origin.clone().addScaledVector(aimDir, 45);
+      this.multiplayer.fireShot({
+        weapon: 'suit_power',
+        suit: this.avengers.activeSuit,
+        origin: [origin.x, origin.y, origin.z],
+        dir: [aimDir.x, aimDir.y, aimDir.z],
+        hitPoint: [endPt.x, endPt.y, endPt.z],
+        targetId: hit?.id,
+        isArea: kind !== 'primary',
+        radius: 11,
+      });
+    }
+    this.emitHud();
+  }
+
+  public startTitanArenaMatch() {
+    if (this.dinos.mountedDino) this.mountOrDismountDino();
+    if (this.godzilla.isRidden) this.mountOrDismountGodzilla();
+    if (this.kingKong.isRidden) this.mountOrDismountKong();
+    const msg = this.titanArena.startMatch(this.godzilla, this.kingKong, this.audio);
+    this.pushNotification(msg, 'success');
+    this.emitHud();
   }
 
   public buyBarberStyle(partial: Partial<PlayerAppearance>, cost: number, label: string): { ok: boolean; message: string } {
@@ -1721,6 +3582,7 @@ export class GameEngine {
   public buyWeaponOrAmmo(weaponId: WeaponId): { ok: boolean; message: string } {
     const res = this.economy.buyWeaponOrAmmo(weaponId, this.weapons);
     if (res.ok) {
+      this.weapons.onWeaponPurchased(weaponId);
       this.player.setWeaponVisual(this.weapons.equipped);
       this.audio.playUIClick('purchase');
       this.pushNotification(res.message, 'success');
@@ -1822,7 +3684,14 @@ export class GameEngine {
   public startMission(id: string) {
     if (this.missions.startMission(id)) {
       if (id === 'story_04_harbor') {
+        this.npcs.activateMissionHostiles('harbor');
         this.npcs.resetHostiles();
+      } else if (id === 'campaign_01_avengers_kerala') {
+        this.npcs.activateMissionHostiles('kerala');
+      } else if (id === 'campaign_02_stark_avenger') {
+        this.npcs.activateMissionHostiles('avengers');
+      } else if (id === 'campaign_03_fjordur_runes') {
+        this.npcs.activateMissionHostiles('fjordur');
       }
       const def = this.missions.getActiveMissionDef();
       this.audio.playUIClick('mission');
@@ -1843,8 +3712,15 @@ export class GameEngine {
   public setWaypoint(x: number, z: number, label: string) {
     this.customWaypoint = { x, z, label };
     this.world.setWaypointBeacon({ x, z });
+    this.vehicles.resetChauffeurRoute();
     this.audio.playUIClick('click');
-    this.pushNotification(`GPS Waypoint set: ${label}`, 'info');
+    const inGroundVeh = Boolean(this.vehicles.playerVehicle && !this.vehicles.playerVehicle.spec.isAircraft);
+    this.pushNotification(
+      inGroundVeh
+        ? `GPS Waypoint set: ${label} — Press [J] for High-Speed Zero-Collision Hyper-Driver!`
+        : `GPS Waypoint set: ${label} — Press [J] to summon Rolls-Royce & Hyper-Drive there!`,
+      'info'
+    );
     this.emitHud();
   }
 
@@ -1881,31 +3757,28 @@ export class GameEngine {
 
     if (!this.isSoftwareGl) {
       const pr =
-        effectiveQuality === 'low' || effectiveQuality === 'medium'
+        effectiveQuality === 'low'
           ? 1
+          : effectiveQuality === 'medium'
+          ? Math.min(window.devicePixelRatio, 1.15)
           : effectiveQuality === 'high'
-          ? Math.min(window.devicePixelRatio, 1.25)
-          : Math.min(window.devicePixelRatio, 1.5);
-      const w = this.container.clientWidth || window.innerWidth;
-      const h = this.container.clientHeight || window.innerHeight;
-      const rw = Math.max(1, Math.floor(w * pr));
-      const rh = Math.max(1, Math.floor(h * pr));
+          ? Math.min(window.devicePixelRatio, 1.35)
+          : effectiveQuality === 'ultra'
+          ? Math.min(window.devicePixelRatio, 1.5)
+          : Math.min(window.devicePixelRatio, 1.75);
+      this.targetBaseDpr = pr;
+      this.adaptiveDprScale = 1.0;
       this.renderer.setPixelRatio(pr);
       this.renderer.shadowMap.enabled = effectiveQuality !== 'low';
       if (this.composer) {
+        const w = this.container.clientWidth || window.innerWidth;
+        const h = this.container.clientHeight || window.innerHeight;
         this.composer.setPixelRatio(pr);
         this.composer.setSize(w, h);
-      }
-      if (this.postPass) {
-        this.postPass.setSize(rw, rh);
-        this.postPass.uniforms.uAoStrength.value =
-          effectiveQuality === 'ultra' ? 0.54 : effectiveQuality === 'high' ? 0.44 : effectiveQuality === 'medium' ? 0.34 : 0.0;
-        this.postPass.uniforms.uDofMaxBlur.value =
-          effectiveQuality === 'ultra' ? 2.4 : effectiveQuality === 'high' ? 1.8 : 0.0;
-      }
-      if (this.smaaPass) {
-        this.smaaPass.enabled = effectiveQuality === 'ultra' || effectiveQuality === 'high';
-        this.smaaPass.setSize(rw, rh);
+        if (this.postPass) {
+          this.postPass.uniforms.uHighQuality.value = effectiveQuality === 'cinematic' ? 1.0 : 0.0;
+          this.postPass.setSize(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)));
+        }
       }
     }
     this.saveGame();
@@ -1975,16 +3848,64 @@ export class GameEngine {
     return true;
   }
 
+  public getSaveSlotSummaries(): SaveSlotSummary[] {
+    return SaveManager.getSlotSummaries();
+  }
+
+  public saveToSlot(slot: 1 | 2 | 3): boolean {
+    const data = this.buildSaveData();
+    const ok = SaveManager.saveSlot(slot, data);
+    SaveManager.save(data);
+    this.audio.playUIClick(ok ? 'purchase' : 'click');
+    this.pushNotification(ok ? `Saved progress to Local Slot ${slot}.` : `Failed to save Slot ${slot}.`, ok ? 'success' : 'warning');
+    this.callbacks.onStateMutated();
+    return ok;
+  }
+
+  public loadFromSlot(slot: 1 | 2 | 3): boolean {
+    const data = SaveManager.loadSlot(slot);
+    if (!data) {
+      this.pushNotification(`Local Slot ${slot} is empty.`, 'warning');
+      return false;
+    }
+    this.applySaveData(data);
+    SaveManager.save(data);
+    this.audio.playUIClick('mission');
+    this.pushNotification(`Loaded Local Slot ${slot}!`, 'success');
+    this.callbacks.onStateMutated();
+    this.emitHud();
+    return true;
+  }
+
   public resetSave() {
     SaveManager.clear();
     this.police.clearWanted(this.vehicles);
     if (this.vehicles.playerVehicle) this.handleExitVehicle();
+    if (this.dinos.mountedDino) this.mountOrDismountDino();
+    if (this.rockDrake.isRidden) {
+      this.rockDrake.dismount(this._drakeExitPos);
+      this.player.isRidingDrake = false;
+    }
+    if (this.godzilla.isRidden) {
+      this.godzilla.dismount(this._godzillaExitPos);
+      this.player.isRidingKong = false;
+    }
+    if (this.kingKong.isRidden) {
+      this.kingKong.dismount(this._kongExitPos);
+      this.player.isRidingKong = false;
+    }
+    this.avengers.isFlying = false;
+    this.weather.setNightVision(false);
+    this.player.setVisible(true);
     this.insideInterior = null;
     this.world.interiorGroup.visible = false;
     this.world.worldGroup.visible = true;
     this.vfx.setVisible(true);
     this.physics.setVisible(true);
-    this.player.teleport(64, 0, 22, -Math.PI / 2);
+    this.player.teleport(152, 0, 18, Math.PI / 2);
+    this.streetRep.streetHeatLevel = 0;
+    this.streetRep.streetHeatProgress = 0;
+    this.streetRep.profileSpotted = false;
     this.player.applyStats({ ...DEFAULT_STATS });
     this.player.updateAppearance({ ...DEFAULT_APPEARANCE });
     this.player.health = this.player.maxHealth;
@@ -2059,6 +3980,22 @@ export class GameEngine {
 
   private handlePlayerKO() {
     if (this.vehicles.playerVehicle) this.handleExitVehicle();
+    if (this.dinos.mountedDino) this.mountOrDismountDino();
+    if (this.rockDrake.isRidden) {
+      this.rockDrake.dismount(this._drakeExitPos);
+      this.player.isRidingDrake = false;
+    }
+    if (this.godzilla.isRidden) {
+      this.godzilla.dismount(this._godzillaExitPos);
+      this.player.isRidingKong = false;
+    }
+    if (this.kingKong.isRidden) {
+      this.kingKong.dismount(this._kongExitPos);
+      this.player.isRidingKong = false;
+    }
+    this.avengers.isFlying = false;
+    this.weather.setNightVision(false);
+    this.player.setVisible(true);
     this.police.clearWanted(this.vehicles);
     this.insideInterior = null;
     this.heistState = null;
@@ -2103,18 +4040,52 @@ export class GameEngine {
     const dt = Math.min(rawDt, 0.08);
     const elapsed = this.clock.elapsedTime;
 
-    // FPS tracking
+    // FPS tracking + Hysteresis-Stabilized Adaptive 60FPS DPR Governor (prevents render-target reallocation thrash!)
     this.fpsSamples++;
     this.fpsTimer += rawDt;
-    if (this.fpsTimer >= 0.75) {
+    if (this.dprCooldown > 0) this.dprCooldown = Math.max(0, this.dprCooldown - rawDt);
+    if (this.fpsTimer >= 0.55) {
       this.measuredFps = Math.round(this.fpsSamples / this.fpsTimer);
       this.fpsSamples = 0;
       this.fpsTimer = 0;
+
+      if (this.started && !this.paused && !this.modalOpen && !this.isSoftwareGl && !this.settings.lowPerformanceMode) {
+        if (this.measuredFps < 50) {
+          this.lowFpsStreak++;
+        } else {
+          this.lowFpsStreak = 0;
+        }
+
+        if (this.dprCooldown <= 0) {
+          let nextScale = this.adaptiveDprScale;
+          if (this.lowFpsStreak >= 2 && this.measuredFps < 38 && nextScale > 0.62) {
+            nextScale = Math.max(0.62, nextScale - 0.12);
+          } else if (this.lowFpsStreak >= 2 && this.measuredFps < 50 && nextScale > 0.74) {
+            nextScale = Math.max(0.74, nextScale - 0.08);
+          } else if (this.measuredFps >= 58 && nextScale < 1.0) {
+            nextScale = Math.min(1.0, nextScale + 0.05);
+          }
+          if (Math.abs(nextScale - this.adaptiveDprScale) > 0.02) {
+            this.adaptiveDprScale = nextScale;
+            this.dprCooldown = 2.6;
+            this.lowFpsStreak = 0;
+            const livePr = Math.max(0.65, Number((this.targetBaseDpr * nextScale).toFixed(2)));
+            this.renderer.setPixelRatio(livePr);
+            if (this.composer) {
+              const w = this.container.clientWidth || window.innerWidth;
+              const h = this.container.clientHeight || window.innerHeight;
+              this.composer.setPixelRatio(livePr);
+              this.composer.setSize(w, h);
+              this.postPass?.setSize(Math.max(1, Math.floor(w * livePr)), Math.max(1, Math.floor(h * livePr)));
+            }
+          }
+        }
+      }
     }
 
     if (!this.started) {
-      // Scenic live camera orbit over Solana Bay skyline before clicking Play
-      this.world.update(dt, elapsed);
+      // Scenic live camera orbit over Solana Bay skyline & Friendly King Kong before clicking Play
+      this.world.update(dt, elapsed, 40, 0);
       this.weather.update(dt, 40, 0, this.world, false);
       this.vfx.update(dt, elapsed);
       const orbitAngle = elapsed * 0.14;
@@ -2123,23 +4094,19 @@ export class GameEngine {
         46 + Math.sin(elapsed * 0.25) * 6,
         15 + Math.sin(orbitAngle) * 115
       );
-      this.cameraCtrl.camera.lookAt(20, 12, 0);
-      if (this.postPass) {
-        this.postPass.uniforms.uDofStart.value = 185.0;
-        this.postPass.uniforms.uDofRange.value = 180.0;
-        this.postPass.uniforms.uDofMaxBlur.value = 1.6;
-      }
+      this.cameraCtrl.camera.lookAt(34, 14, 6);
     } else if (!this.paused && !this.modalOpen) {
       this.stepSimulation(dt, elapsed);
     }
 
-    const usePostFx =
-      Boolean(this.composer) &&
-      !this.isSoftwareGl &&
-      !this.settings.lowPerformanceMode &&
-      this.settings.graphicsQuality !== 'low';
+    // Aggressive per-frame Frustum + Spatial Chunk + Entity Culling right before draw -> locked 60FPS!
+    this.performAggressiveFrustumCulling();
 
-    if (usePostFx && this.composer) {
+    // Render with Crisp 60FPS Vice City Bloom + Contact AO + Filmic Grading (auto-bypasses on Low/Software GL!)
+    if (this.shouldUseViceCityComposer() && this.composer) {
+      if (this.postPass) {
+        this.postPass.uniforms.uFocusAmount.value = this.focusVisual;
+      }
       this.composer.render();
     } else {
       this.renderer.render(this.scene, this.cameraCtrl.camera);
@@ -2152,27 +4119,303 @@ export class GameEngine {
     }
   };
 
+  private performAggressiveFrustumCulling() {
+    const cam = this.cameraCtrl.camera;
+    cam.updateMatrixWorld();
+    this._projScreenMatrix.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    this._frustum.setFromProjectionMatrix(this._projScreenMatrix);
+    const camPos = cam.position;
+
+    const distScale =
+      this.isSoftwareGl || this.settings.lowPerformanceMode || this.settings.graphicsQuality === 'low'
+        ? 0.65
+        : this.isMobileDevice || this.adaptiveDprScale < 0.84 || this.measuredFps < 48
+        ? 0.72
+        : this.settings.graphicsQuality === 'medium'
+        ? 0.86
+        : 1.0;
+
+    if (!this.insideInterior) {
+      this.world.cullWorld(this._frustum, camPos, distScale);
+      this.npcs.setCrowdVisible(true);
+      this.npcs.cullNPCs(this._frustum, camPos, distScale);
+      this.vehicles.cullVehicles(this._frustum, camPos, distScale);
+      const kongVisible =
+        this.kingKong.isRidden ||
+        (camPos.distanceToSquared(this.kingKong.position) < 620 * 620 * distScale * distScale &&
+          this._frustum.intersectsSphere(this.kingKong.boundingSphere));
+      this.kingKong.setVisible(kongVisible);
+      const godzillaVisible =
+        this.godzilla.isRidden ||
+        (camPos.distanceToSquared(this.godzilla.position) < 1150 * 1150 * distScale * distScale &&
+          this._frustum.intersectsSphere(this.godzilla.boundingSphere));
+      this.godzilla.setVisible(godzillaVisible);
+      const drakeVisible =
+        this.rockDrake.isRidden ||
+        (camPos.distanceToSquared(this.rockDrake.position) < 420 * 420 * distScale * distScale &&
+          this._frustum.intersectsSphere(this.rockDrake.boundingSphere));
+      this.rockDrake.setVisible(drakeVisible);
+      this.dinos.cullDinos(this._frustum, camPos, false, distScale);
+    } else {
+      this.npcs.setCrowdVisible(false);
+      this.kingKong.setVisible(false);
+      this.godzilla.setVisible(false);
+      this.rockDrake.setVisible(false);
+      this.dinos.cullDinos(this._frustum, camPos, true, distScale);
+    }
+  }
+
   private stepSimulation(dt: number, elapsed: number) {
-    this.world.update(dt, elapsed);
-    this.vfx.update(dt, elapsed);
+    // Slow-Motion Tactical Focus meter & time dilation (0.35x world time while keeping camera smooth!)
+    if (this.focusActive) {
+      this.focusMeter = Math.max(0, this.focusMeter - dt * 24);
+      if (this.focusMeter <= 0) {
+        this.focusActive = false;
+        this.audio.playFocusCue(false);
+      }
+    } else {
+      this.focusMeter = Math.min(100, this.focusMeter + dt * 9.5);
+    }
+    this.focusVisual += ((this.focusActive ? 1 : 0) - this.focusVisual) * Math.min(1, dt * 8);
+    const simDt = dt * (this.focusActive ? 0.35 : 1.0);
+
+    if (this.autoPostCooldown > 0) this.autoPostCooldown -= dt;
+    if (this.bumpCooldown > 0) this.bumpCooldown -= dt;
+    if (this.crateClaimCooldown > 0) this.crateClaimCooldown -= dt;
+
+    // Live Stock & Crypto Exchange ticks
+    this.economy.tickStocks(dt);
+
+    this.world.update(simDt, elapsed, this.player.position.x, this.player.position.z);
+    this.vfx.update(simDt, elapsed);
+    this.remotePlayers.setVisible(!this.insideInterior && this.multiplayer.isInRoom());
+    if (!this.insideInterior && this.multiplayer.isInRoom()) {
+      this.remotePlayers.update(dt, elapsed, this.cameraCtrl.camera.position);
+      if (this.multiplayer.status === 'playing' && this.crateClaimCooldown <= 0) {
+        const nearCrateId = this.remotePlayers.getNearestCrateClaim(
+          this.player.position.x,
+          this.player.position.y,
+          this.player.position.z
+        );
+        if (nearCrateId) {
+          this.crateClaimCooldown = 0.45;
+          this.multiplayer.claimCrate(nearCrateId);
+        }
+      }
+    }
 
     const inVeh = Boolean(this.vehicles.playerVehicle);
+    const ridingKong = this.kingKong.isRidden && !inVeh && !this.insideInterior;
+    const ridingGodzilla = this.godzilla.isRidden && !inVeh && !ridingKong && !this.insideInterior;
+    const ridingDrake = this.rockDrake.isRidden && !inVeh && !ridingKong && !ridingGodzilla && !this.insideInterior;
+    let mountedDino = !inVeh && !ridingKong && !ridingGodzilla && !ridingDrake && !this.insideInterior ? this.dinos.mountedDino : null;
+    let ridingDino = Boolean(mountedDino);
+
+    // Update Neon Boardwalk security cameras, destructible props & instanced animations
+    if (!this.insideInterior) {
+      this.world.neonBoardwalk.update(simDt, elapsed, this._frustum, this.cameraCtrl.camera.position);
+      this.streetRep.update(dt, this.player.position.x, this.player.position.z, this.npcs, this.world.neonBoardwalk);
+      this.player.updatePartnerCompanion(simDt, this.world, false);
+    }
+
+    // Update Friendly Rideable 3D King Kong, Godzilla, ARK Rock Drake & 15-Species Fjordur Dinosaurs outdoors!
+    if (!this.insideInterior) {
+      this.kingKong.update(
+        simDt,
+        elapsed,
+        this.player.position,
+        this.input,
+        this.cameraCtrl.yaw,
+        this.world,
+        this.audio,
+        this.vfx,
+        this.cameraCtrl,
+        this.vehicles,
+        (sx, sz, radius) => {
+          this.world.neonBoardwalk.knockPropsInRadius(sx, sz, radius, 14, 14);
+          this.npcs.scatterNPCsInRadius(sx, sz, radius);
+        }
+      );
+      this.godzilla.update(
+        simDt,
+        elapsed,
+        this.player.position,
+        this.input,
+        this.cameraCtrl.yaw,
+        this.cameraCtrl.pitch,
+        this.world,
+        this.audio,
+        this.vfx,
+        this.cameraCtrl,
+        this.vehicles,
+        (bx, by, bz, radius) => {
+          this.world.neonBoardwalk.knockPropsInRadius(bx, bz, radius, 16, 16);
+          this.npcs.scatterNPCsInRadius(bx, bz, radius);
+          this.physics.applyExplosionImpulse(bx, by, bz, radius, 34);
+        }
+      );
+      this.rockDrake.update(
+        simDt,
+        elapsed,
+        this.player.position,
+        this.input,
+        this.cameraCtrl,
+        this.world,
+        this.audio,
+        this.vfx
+      );
+      this.dinos.update(
+        simDt,
+        elapsed,
+        this.player.position,
+        this.input,
+        this.cameraCtrl,
+        this.world,
+        this.audio,
+        this.vfx,
+        () => {
+          this.cameraCtrl.addShake(0.32);
+        }
+      );
+      this.avengers.update(
+        simDt,
+        elapsed,
+        this.player,
+        this.world,
+        this.npcs,
+        this.vehicles,
+        this.dinos,
+        this.vfx,
+        this.audio,
+        (x, y, z, r, dmg) => this.titanArena.damageArenaKaiju(x, y, z, r, dmg, this.godzilla, this.kingKong, this.vfx)
+      );
+      const arenaEvent = this.titanArena.update(
+        simDt,
+        elapsed,
+        this.player.position,
+        this.godzilla,
+        this.kingKong,
+        this.world,
+        this.audio,
+        this.vfx,
+        this.cameraCtrl,
+        this.vehicles
+      );
+      if (arenaEvent) {
+        this.pushNotification(arenaEvent, 'success');
+      }
+      // If our mounted dino was defeated in mounted combat, safely dismount the player!
+      if (mountedDino && mountedDino.health <= 0) {
+        const fallenName = mountedDino.spec.name;
+        this.dinos.dismountCurrent(this._dinoExitPos, this.world);
+        mountedDino.aiState = 'DEAD';
+        mountedDino.respawnTimer = 26;
+        this.player.isRidingDrake = false;
+        this.player.position.copy(this._dinoExitPos);
+        this.player.setVisible(true);
+        this.weather.setNightVision(false);
+        this.pushNotification(`${fallenName} fell in combat! You leaped safely off its back.`, 'warning');
+        mountedDino = null;
+        ridingDino = false;
+      }
+    }
+
+    this.weather.setNightVision(Boolean(mountedDino?.nightVision));
 
     if (inVeh) {
       const v = this.vehicles.playerVehicle!;
       this.player.position.set(v.x, v.y, v.z);
       this.player.setVisible(false);
-    } else {
-      this.player.update(
-        dt,
-        this.input,
-        this.cameraCtrl.yaw,
-        this.world,
-        this.audio,
-        this.insideInterior,
-        this.weapons.reloading,
-        this.vfx
+    } else if (ridingDino && mountedDino) {
+      this.dinos.getRiderWorldPos(this._dinoPerchPos);
+      this.player.updateRidingDrake(
+        simDt,
+        this._dinoPerchPos,
+        mountedDino.orientationQuat,
+        mountedDino.yaw,
+        mountedDino.speedKmh
       );
+      const hidePlayerForFpv =
+        this.cameraCtrl.mode === 'fpv' && !(this.phoneOpen && this.phoneCameraMode === 'selfie');
+      this.player.setVisible(!hidePlayerForFpv && !mountedDino.cloaked);
+    } else if (ridingDrake) {
+      this.rockDrake.getRiderWorldPos(this._drakePerchPos);
+      this.player.updateRidingDrake(
+        simDt,
+        this._drakePerchPos,
+        this.rockDrake.orientationQuat,
+        this.rockDrake.yaw,
+        this.rockDrake.speedKmh
+      );
+      const hidePlayerForFpv =
+        this.cameraCtrl.mode === 'fpv' && !(this.phoneOpen && this.phoneCameraMode === 'selfie');
+      this.player.setVisible(!hidePlayerForFpv);
+    } else if (ridingGodzilla) {
+      this.godzilla.getRiderWorldPos(this._godzillaPerchPos);
+      this.player.updateRidingKong(simDt, this._godzillaPerchPos, this.godzilla.yaw, this.godzilla.speedKmh);
+      const hidePlayerForFpv =
+        this.cameraCtrl.mode === 'fpv' && !(this.phoneOpen && this.phoneCameraMode === 'selfie');
+      this.player.setVisible(!hidePlayerForFpv);
+    } else if (ridingKong) {
+      this.kingKong.getRiderWorldPos(this._kongPerchPos);
+      this.player.updateRidingKong(simDt, this._kongPerchPos, this.kingKong.yaw, this.kingKong.speedKmh);
+      const hidePlayerForFpv =
+        this.cameraCtrl.mode === 'fpv' && !(this.phoneOpen && this.phoneCameraMode === 'selfie');
+      this.player.setVisible(!hidePlayerForFpv);
+    } else {
+      const boatDeck = !this.insideInterior
+        ? this.vehicles.getWalkableBoatDeckHeight(this.player.position.x, this.player.position.y, this.player.position.z)
+        : null;
+      this.player.externalDeckY = boatDeck ? boatDeck.y : null;
+
+      if (!this.insideInterior && this.avengers.isFlying) {
+        this.avengers.updateFlight(simDt, this.input, this.cameraCtrl, this.player, this.world, this.vfx);
+      } else {
+        this.player.update(
+          simDt,
+          this.input,
+          this.cameraCtrl.yaw,
+          this.world,
+          this.audio,
+          this.insideInterior,
+          this.weapons.reloading,
+          this.vfx,
+          this.kingKong.getWebTargetPoint()
+        );
+      }
+      // Seamless Web-Zip onto King Kong's shoulders -> auto-mount!
+      if (this.player.webZippingToKong && !this.insideInterior) {
+        const dKong = this.player.position.distanceTo(this.kingKong.getWebTargetPoint());
+        if (dKong < 6.5) {
+          this.player.isWebZipping = false;
+          this.player.webZippingToKong = false;
+          this.mountOrDismountKong();
+        }
+      }
+      // Reactive Crowds: bumping into pedestrians while sprinting triggers stumble & reaction
+      if (!this.insideInterior && this.bumpCooldown <= 0) {
+        const spd = Math.hypot(this.player.velocity.x, this.player.velocity.z);
+        if (spd > 5.2) {
+          const react = this.npcs.bumpNearbyNPCs(
+            this.player.position.x,
+            this.player.position.z,
+            1.45,
+            this.player.velocity.x,
+            this.player.velocity.z
+          );
+          if (react) {
+            this.bumpCooldown = 1.6;
+            this.pushNotification(react, 'info');
+          }
+          this.world.neonBoardwalk.knockPropsInRadius(
+            this.player.position.x,
+            this.player.position.z,
+            1.3,
+            this.player.velocity.x,
+            this.player.velocity.z
+          );
+        }
+      }
       const hidePlayerForFpv =
         this.cameraCtrl.mode === 'fpv' && !(this.phoneOpen && this.phoneCameraMode === 'selfie');
       this.player.setVisible(!hidePlayerForFpv);
@@ -2193,8 +4436,8 @@ export class GameEngine {
         this.pushNotification(`Left ${h.shopName} — Robbery aborted!`, 'warning');
         this.heistState = null;
       } else {
-        h.elapsed += dt;
-        h.alarmAccum += dt;
+        h.elapsed += simDt;
+        h.alarmAccum += simDt;
         if (h.alarmAccum >= 1.15) {
           h.alarmAccum = 0;
           this.audio.playHeistAlarm();
@@ -2205,7 +4448,7 @@ export class GameEngine {
           this.economy.addDirtyLoot(h.lootValue);
           this.audio.playCashSteal();
           this.pushNotification(
-            `HEIST SUCCESS! Grabbed $${h.lootValue.toLocaleString()} dirty loot — fence it at Bayside Pawn!`,
+            `HEIST SUCCESS! Grabbed $${h.lootValue.toLocaleString()} dirty loot — stash in a car trunk or fence at Bayside Pawn!`,
             'success'
           );
           this.heistState = null;
@@ -2220,53 +4463,158 @@ export class GameEngine {
       if (this.stuntBannerTimer <= 0) this.stuntBanner = null;
     }
 
-    // Weapons firing when on foot outdoors
-    this.weapons.update(dt);
-    if (!inVeh && !this.insideInterior && this.input.fire && !this.player.isSwimming) {
-      const muzzle = this.player.position.clone().add(new THREE.Vector3(0, 1.38, 0));
+    if (this.hitMarker) {
+      this.hitMarker.timer -= dt;
+      if (this.hitMarker.timer <= 0) this.hitMarker = null;
+    }
+
+    // Weapons firing & arcing 3D Frag Grenades when on foot outdoors
+    this.weapons.update(simDt, this.world, this.vfx, this.audio, (bx, by, bz) => {
+      this.physics.applyExplosionImpulse(bx, by, bz, 13, 28);
+      this.npcs.scatterNPCsInRadius(bx, bz, 14);
+      this.world.neonBoardwalk.knockPropsInRadius(bx, bz, 10, 12, 12);
+      for (const npc of this.npcs.npcs) {
+        if (npc.stunnedTimer > 0) continue;
+        if (Math.hypot(npc.x - bx, npc.z - bz) < 9.5) {
+          this.npcs.damageNPC(npc, 95, false);
+          this.hitMarker = { color: 'red', seq: this.hitMarkerSeq++, timer: 0.28 };
+        }
+      }
+      const fledDino = this.dinos.splashHitByPlayerOnFoot(
+        bx,
+        by,
+        bz,
+        13,
+        120,
+        this.player.position,
+        this.audio,
+        this.vfx
+      );
+      if (fledDino) {
+        this.pushNotification(`${fledDino} fled from the blast!`, 'info');
+      }
+      if (this.multiplayer.isInRoom() && this.multiplayer.status === 'playing') {
+        const blastTargets = this.remotePlayers.findPlayersInRadius(bx, by, bz, 11);
+        for (const bt of blastTargets) {
+          this.multiplayer.fireShot({
+            weapon: 'grenade',
+            suit: this.avengers.activeSuit,
+            origin: [bx, by + 0.5, bz],
+            dir: [0, 1, 0],
+            hitPoint: [bt.x, bt.y + 1, bt.z],
+            targetId: bt.id,
+            isArea: true,
+            radius: 11,
+          });
+        }
+      }
+      this.reportStreetAction(1.6, 'frag grenade blast');
+    });
+    if (!inVeh && !ridingKong && !ridingGodzilla && !ridingDrake && !ridingDino && !this.insideInterior && this.input.fire && !this.player.isSwimming) {
+      this._muzzleOrigin.set(this.player.position.x, this.player.position.y + 1.38, this.player.position.z);
       const fired = this.weapons.tryFire(
-        muzzle,
+        this._muzzleOrigin,
         this.cameraCtrl.camera,
         this.npcs,
         this.vehicles,
         this.audio,
-        (nonLethal, hitNpc, neutralized) => {
+        (nonLethal, hitNpc, neutralized, hitVehicle, hitMarkerColor, wildlifeHunt, dinoFlee, isCrit) => {
           this.npcs.alertNearbyNPCs(this.player.position.x, this.player.position.z, 34);
+          if (hitMarkerColor) {
+            this.hitMarker = { color: hitMarkerColor, seq: this.hitMarkerSeq++, timer: isCrit ? 0.34 : 0.24 };
+          }
+          if (dinoFlee) {
+            this.pushNotification(
+              dinoFlee.killed
+                ? `${dinoFlee.dinoName} defeated!`
+                : dinoFlee.fledCount > 1
+                ? `${dinoFlee.dinoName} and ${dinoFlee.fledCount - 1} nearby fled in panic!`
+                : `${dinoFlee.dinoName} fled in panic!`,
+              'info'
+            );
+          }
+          if (wildlifeHunt) {
+            this.economy.addReward(wildlifeHunt.reward, `Wildlife Hunt: ${wildlifeHunt.label}`);
+            this.pushNotification(`Hunted ${wildlifeHunt.label}! Earned +$${wildlifeHunt.reward} bounty.`, 'success');
+            this.callbacks.onStateMutated();
+          }
+          if (hitNpc || hitVehicle || wildlifeHunt || dinoFlee) {
+            this.focusMeter = Math.min(this.maxFocusCap, this.focusMeter + (isCrit ? 18 : 12));
+          }
+          if (hitVehicle) {
+            const marketMsg = this.economy.onRivalVehicleHit(hitVehicle.category, hitVehicle.destroyed);
+            if (marketMsg) this.pushNotification(marketMsg, 'info');
+            this.world.neonBoardwalk.knockPropsInRadius(hitVehicle.x, hitVehicle.z, 4.5, 4, 4);
+          }
           if (hitNpc?.isMissionHostile && neutralized) {
+            if (this.player.partnerCalledIn) this.adjustRelationship(4);
             this.missions.notifyHostileNeutralized(
               (msg) => this.pushNotification(msg, 'info'),
               (def) => {
                 this.economy.addReward(def.reward, `Mission Complete: ${def.title}`);
+                this.streetRep.onCleanMissionComplete(def.id.startsWith('sheru_'));
+                if (this.player.partnerCalledIn) this.adjustRelationship(8, 'Partner Mission Synergy');
                 this.audio.playUIClick('mission');
                 this.pushNotification(`Mission Complete: ${def.title} (+$${def.reward.toLocaleString()})`, 'success');
                 this.saveGame();
                 this.callbacks.onStateMutated();
               }
             );
-          } else if (!nonLethal || (hitNpc && !hitNpc.isMissionHostile)) {
-            this.police.reportIncident(hitNpc ? 28 : 12, (msg) => this.pushNotification(msg, 'warning'));
+          } else if (!wildlifeHunt && !dinoFlee && (!nonLethal || (hitNpc && !hitNpc.isMissionHostile))) {
+            this.reportStreetAction(
+              hitNpc ? 1.4 : 0.85,
+              'open street gunfire',
+              `Shots fired near ${this.world.getDistrictAt(this.player.position.x, this.player.position.z).name}! People diving for cover & filming! #SolanaBayLive`
+            );
           }
-        }
+        },
+        this.world,
+        this.dinos,
+        this.vfx,
+        (rayOrigin, rayDir, maxDist, weaponId) => {
+          if (!this.multiplayer.isInRoom() || this.multiplayer.status !== 'playing') return null;
+          const hitRemote = this.remotePlayers.raycastHit(rayOrigin, rayDir, maxDist);
+          const hitDist = hitRemote
+            ? Math.hypot(
+                hitRemote.x - rayOrigin.x,
+                hitRemote.y + 1.05 - rayOrigin.y,
+                hitRemote.z - rayOrigin.z
+              )
+            : maxDist;
+          const hitPt = rayOrigin.clone().addScaledVector(rayDir, hitDist);
+          this.multiplayer.fireShot({
+            weapon: weaponId,
+            suit: this.avengers.activeSuit,
+            origin: [rayOrigin.x, rayOrigin.y, rayOrigin.z],
+            dir: [rayDir.x, rayDir.y, rayDir.z],
+            hitPoint: [hitPt.x, hitPt.y, hitPt.z],
+            targetId: hitRemote?.id,
+          });
+          return hitRemote ? hitDist : null;
+        },
+        this.input.aim
       );
       if (fired) {
         const wId = this.weapons.equipped;
         const isMelee = wId === 'unarmed' || wId === 'stun_baton';
         this.player.triggerWeaponAnimation(isMelee);
+        const recoil = this.weapons.getRecoilForEquipped(this.input.aim);
+        this.cameraCtrl.addRecoil(recoil.pitch, recoil.yaw);
         if (wId !== 'unarmed') {
           this.vfx.triggerMuzzleFlash(
-            muzzle.x + Math.sin(this.player.yaw) * 0.55,
-            muzzle.y,
-            muzzle.z + Math.cos(this.player.yaw) * 0.55,
+            this._muzzleOrigin.x + Math.sin(this.player.yaw) * 0.55,
+            this._muzzleOrigin.y,
+            this._muzzleOrigin.z + Math.cos(this.player.yaw) * 0.55,
             wId === 'stun_baton'
           );
         }
       }
     }
 
-    // Vehicles, Flight, Drift, Stunts & Rapier3D Physics (outdoors)
+    // Vehicles, Flight, Drift, Stunts, Door Sweeps & Rapier3D Physics (outdoors)
     if (!this.insideInterior) {
       this.vehicles.update(
-        dt,
+        simDt,
         elapsed,
         this.input,
         this.world,
@@ -2274,34 +4622,100 @@ export class GameEngine {
         {
           cameraYaw: this.cameraCtrl.yaw,
           isFpvCamera: this.cameraCtrl.mode === 'fpv',
+          windForce: this.weather.getWindForce(this.player.position.x, this.player.position.z),
+          chauffeurTarget: this.customWaypoint
+            ? { x: this.customWaypoint.x, z: this.customWaypoint.z }
+            : (() => {
+                const mo = this.missions.getCurrentObjective();
+                return mo ? { x: mo.targetX, z: mo.targetZ } : null;
+              })(),
           onHighImpactCollision: (impact, hitVeh, cx, cy, cz) => {
             this.audio.playUIClick('hit');
             this.vfx.spawnCollisionSparks(cx, cy, cz, impact > 14 ? 12 : 7);
+            const pv = this.vehicles.playerVehicle;
+            this.world.neonBoardwalk.knockPropsInRadius(cx, cz, 4.8, pv ? pv.velX * 0.7 : 5, pv ? pv.velZ * 0.7 : 5);
             if (hitVeh && impact > 11) {
-              this.police.reportIncident(16, (msg) => this.pushNotification(msg, 'warning'));
+              this.reportStreetAction(
+                1.0,
+                'high-speed street smash',
+                `Insane crash on ${this.world.getDistrictAt(cx, cz).name}! Sparks everywhere! #SolanaCrash`
+              );
+            }
+          },
+          onDoorSweep: (cx, cz, vx, vz) => {
+            const knocked = this.world.neonBoardwalk.knockPropsInRadius(cx, cz, 2.3, vx * 1.15, vz * 1.15);
+            const react = this.npcs.bumpNearbyNPCs(cx, cz, 2.2, vx * 0.9, vz * 0.9);
+            if (knocked > 0) {
+              this.audio.playUIClick('hit');
+              this.vfx.spawnCollisionSparks(cx, 0.8, cz, 5);
+            }
+            if (react && this.bumpCooldown <= 0) {
+              this.bumpCooldown = 1.4;
+              this.pushNotification(`Car door clipped a bystander! ${react}`, 'warning');
+              this.reportStreetAction(0.75, 'open-door street swipe');
+            }
+          },
+          onTrafficHonk: () => {
+            this.audio.playCarHorn();
+          },
+          onRivalVehicleHit: (category, destroyed) => {
+            const marketMsg = this.economy.onRivalVehicleHit(category, destroyed);
+            if (marketMsg) {
+              this.pushNotification(marketMsg, 'info');
             }
           },
           onDriftBank: (pts, cashBonus) => {
             this.economy.addReward(cashBonus, `Drift Combo (${pts.toLocaleString()} pts)`);
+            this.focusMeter = Math.min(100, this.focusMeter + 22);
             this.audio.playCashSteal();
-            this.stuntBanner = `DRIFT BANKED · ${pts.toLocaleString()} PTS (+$${cashBonus})`;
+            this.stuntBanner = `PRO DRIFT BANKED · ${pts.toLocaleString()} PTS (+$${cashBonus})`;
             this.stuntBannerTimer = 3.2;
+            if (pts >= 1500) {
+              this.recordAutoSocialPost(
+                `Unreal ${pts.toLocaleString()}pt drift slide through the wet neon streets! #ViceDrift`,
+                '@solana_driftclub',
+                'Solana Drift Club'
+              );
+            }
             this.callbacks.onStateMutated();
+          },
+          onDriftExitBoost: () => {
+            this.audio.playDriftExitPop();
+            this.cameraCtrl.addShake(0.28);
           },
           onStuntLanded: (rampName, airtime, cashBonus) => {
             this.economy.addReward(cashBonus, `Stunt Jump: ${rampName}`);
+            this.focusMeter = Math.min(100, this.focusMeter + 25);
             this.audio.playUIClick('mission');
             this.stuntBanner = `STUNT JUMP · ${rampName} (${airtime.toFixed(1)}s) +$${cashBonus}`;
             this.stuntBannerTimer = 3.6;
+            this.recordAutoSocialPost(
+              `Launched ${airtime.toFixed(1)}s off ${rampName}! Everyone stopped to film! #SolanaStunts`,
+              '@bay_stuntcam',
+              'Solana Stunt Cam'
+            );
             this.callbacks.onStateMutated();
+          },
+          onChauffeurArrived: () => {
+            const dest = this.customWaypoint?.label || 'your destination';
+            this.audio.playUIClick('mission');
+            this.pushNotification(`Hyper-Driver arrived safely at ${dest} with zero collisions!`, 'success');
+            this.emitHud();
           },
         },
         this.vfx,
         this.physics
       );
 
+      // Driving through boardwalk props knocks them flying even with doors closed (skip during zero-collision Hyper-Driver!)
+      if (inVeh && this.vehicles.playerVehicle && !this.vehicles.playerVehicle.chauffeurActive && Math.abs(this.vehicles.playerVehicle.speed) > 4.5) {
+        const pv = this.vehicles.playerVehicle;
+        const knocked = this.world.neonBoardwalk.knockPropsInRadius(pv.x, pv.z, 2.3, pv.velX * 0.85, pv.velZ * 0.85);
+        if (knocked > 0) this.audio.playUIClick('hit');
+      }
+
       this.npcs.update(
-        dt,
+        simDt,
         this.world,
         this.player.position,
         this.player.yaw,
@@ -2317,42 +4731,24 @@ export class GameEngine {
         }
       );
 
-      this.police.update(
-        dt,
-        this.player.position,
-        false,
-        this.vehicles,
-        this.world,
-        (dmg) => {
-          if (this.player.takeDamage(dmg)) this.handlePlayerKO();
-        },
-        () => {
-          this.pushNotification('Evaded SBPD pursuit — Wanted level cleared!', 'success');
-        }
-      );
-
-      // Fort Solana Restricted Military Airbase perimeter detection
+      // Police remain 100% disabled per user preference; keep Fort Solana perimeter warning banner only
       const px = this.player.position.x;
       const py = this.player.position.y;
       const pz = this.player.position.z;
       this.inMilitaryZone = px < -258 && pz > 140 && py < 40;
       if (this.militaryAlertCooldown > 0) this.militaryAlertCooldown -= dt;
       if (this.inMilitaryZone && this.militaryAlertCooldown <= 0) {
-        this.militaryAlertCooldown = 10;
-        this.npcs.alertNearbyNPCs(px, pz, 95);
-        this.police.reportMilitaryBreach((msg) => this.pushNotification(msg, 'warning'));
+        this.militaryAlertCooldown = 14;
+        this.pushNotification('Entered Fort Solana Restricted Airbase perimeter.', 'warning');
       }
     } else {
       this.inMilitaryZone = false;
-      this.police.update(dt, this.player.position, true, this.vehicles, this.world, () => {}, () => {
-        this.pushNotification('SBPD lost your trail — Wanted level cleared!', 'success');
-      });
     }
 
     // Missions & Custom GPS Waypoint
     if (!this.insideInterior) {
       this.missions.update(
-        dt,
+        simDt,
         this.player.position,
         this.world,
         (msg) => {
@@ -2361,6 +4757,7 @@ export class GameEngine {
         },
         (def) => {
           this.economy.addReward(def.reward, `Mission Complete: ${def.title}`);
+          if (this.player.partnerCalledIn) this.adjustRelationship(10, 'Co-op Mission Completed');
           this.audio.playUIClick('mission');
           this.pushNotification(`Mission Complete: ${def.title} (+$${def.reward.toLocaleString()})`, 'success');
           this.saveGame();
@@ -2409,39 +4806,15 @@ export class GameEngine {
       isNightOrRain
     );
 
-    // Nitro boost ignition SFX, Post-FX Vignette & Solana Snap moments
+    // Nitro boost ignition SFX
     const isBoosting = Boolean(veh?.isBoosting);
     if (isBoosting && !this.wasBoosting) {
       this.audio.playNitroWhoosh();
     }
     this.wasBoosting = isBoosting;
 
-    if (this.postPass) {
-      const speedNorm = veh ? Math.min(1, Math.abs(veh.speed) / 55) : 0;
-      this.postPass.uniforms.uVignette.value = THREE.MathUtils.damp(
-        this.postPass.uniforms.uVignette.value,
-        0.05 + speedNorm * 0.06 + (isBoosting ? 0.08 : 0),
-        6,
-        dt
-      );
-    }
-
     if (this.socialCooldown > 0) this.socialCooldown -= dt;
     const speedKmh = veh ? Math.abs(veh.speed) * 3.6 : 0;
-    if (veh && veh.isDrifting && speedKmh > 68 && this.socialCooldown <= 0) {
-      this.pushSocialPost(
-        '@solana_drifters',
-        `Insane smoke drift in a ${veh.spec.name} at ${Math.round(speedKmh)} km/h! #ViceStreet`,
-        1650
-      );
-    }
-    if (this.police.wantedLevel >= 3 && this.lastWantedForSocial < 3) {
-      this.pushSocialPost(
-        '@sbpd_scanner',
-        `LIVE: High-speed ${this.police.wantedLevel}-star pursuit tearing through Solana Bay!`,
-        3280
-      );
-    }
     this.lastWantedForSocial = this.police.wantedLevel;
 
     // Camera follow
@@ -2452,8 +4825,16 @@ export class GameEngine {
       inVehicle: inVeh,
       vehicleYaw: veh?.yaw ?? 0,
       playerYaw: this.player.yaw,
-      speedKmh,
-      isAiming: !inVeh && this.player.isAiming,
+      speedKmh: ridingDino && mountedDino
+        ? mountedDino.speedKmh
+        : ridingDrake
+        ? this.rockDrake.speedKmh
+        : ridingGodzilla
+        ? this.godzilla.speedKmh
+        : ridingKong
+        ? this.kingKong.speedKmh
+        : speedKmh,
+      isAiming: !inVeh && !ridingKong && !ridingGodzilla && !ridingDrake && !ridingDino && this.player.isAiming,
       insideInterior: Boolean(this.insideInterior),
       autoFollowVehicle: idleMouse,
       isNitro: isBoosting,
@@ -2471,63 +4852,37 @@ export class GameEngine {
       isSprinting,
       isCrouching: this.player.isCrouching,
       isGrounded: this.player.isGrounded,
+      isWebSwinging: !inVeh && !ridingKong && !ridingGodzilla && !ridingDrake && !ridingDino && (this.player.isWebSwinging || this.player.isWebZipping),
+      isWallClimbing: !inVeh && !ridingKong && !ridingGodzilla && !ridingDrake && !ridingDino && this.player.isWallClimbing,
+      ridingKong,
+      ridingGodzilla,
+      ridingDrake,
+      drakeState: this.rockDrake.state,
+      ridingDino,
+      dinoCamDist: mountedDino?.spec.camDist,
+      dinoCamHeight: mountedDino?.spec.camHeight,
+      dinoFovBoost: mountedDino
+        ? mountedDino.moveMode === 'DIVING' || mountedDino.moveMode === 'DASHING' || mountedDino.jetDashTimer > 0
+          ? 16
+          : mountedDino.moveMode === 'GLIDING'
+          ? 10
+          : 0
+        : 0,
+      dinoWidePitch: Boolean(
+        mountedDino &&
+          (mountedDino.spec.canFly ||
+            mountedDino.spec.canSwimOnly ||
+            mountedDino.species === 'rock_drake' ||
+            mountedDino.species === 'managarmr')
+      ),
+      dinoUnderwater: Boolean(mountedDino && mountedDino.position.y < -1.5),
+      isDrifting: Boolean(veh?.isDrifting),
       phoneCameraMode: this.phoneOpen ? this.phoneCameraMode : 'off',
       phoneZoom: this.phoneZoom,
     });
 
-    // Dynamic Distance-Gated Depth-of-Field (100% razor-sharp gameplay, gentle distant skyline softness)
-    if (this.postPass) {
-      const effectiveQuality: GraphicsQuality = this.settings.lowPerformanceMode ? 'low' : this.settings.graphicsQuality;
-      const allowDof = effectiveQuality === 'ultra' || effectiveQuality === 'high';
-      const isAimingNow = !inVeh && this.player.isAiming;
-      const isCinematic = this.cameraCtrl.mode === 'cinematic';
-      this._dofTarget.set(
-        this.player.position.x,
-        this.player.position.y + (inVeh ? 1.1 : 1.45),
-        this.player.position.z
-      );
-      const camDist = this.cameraCtrl.camera.position.distanceTo(this._dofTarget);
-
-      // Keep everything up to 85m razor-sharp during normal play; pull focus gently only when aiming
-      const targetStart = this.insideInterior
-        ? 60.0
-        : isAimingNow
-        ? Math.max(20.0, camDist + 18.0)
-        : isCinematic
-        ? 58.0
-        : 85.0;
-      const targetRange = isAimingNow ? 48.0 : 150.0;
-      const targetMaxBlur = !allowDof || this.insideInterior
-        ? 0.0
-        : isAimingNow
-        ? 3.4
-        : isCinematic
-        ? 2.8
-        : effectiveQuality === 'ultra'
-        ? 2.1
-        : 1.5;
-
-      this.postPass.uniforms.uDofStart.value = THREE.MathUtils.damp(
-        this.postPass.uniforms.uDofStart.value,
-        targetStart,
-        8,
-        dt
-      );
-      this.postPass.uniforms.uDofRange.value = THREE.MathUtils.damp(
-        this.postPass.uniforms.uDofRange.value,
-        targetRange,
-        8,
-        dt
-      );
-      this.postPass.uniforms.uDofMaxBlur.value = THREE.MathUtils.damp(
-        this.postPass.uniforms.uDofMaxBlur.value,
-        targetMaxBlur,
-        8,
-        dt
-      );
-    }
-
-    // Audio synthesis update (supports jet, prop, heli & car!)
+    // Audio synthesis update (raspy street-tuner exhaust pops, realistic tire scrub & howl, Mach 1000, Rolls-Royce V12!)
+    const isThrottle = Boolean(this.input.forward || this.input.sprint || veh?.chauffeurActive);
     this.audio.update(
       dt,
       elapsed,
@@ -2537,10 +4892,15 @@ export class GameEngine {
       this.police.wantedLevel,
       this.paused || this.modalOpen,
       isBoosting,
-      veh?.spec.aircraftKind
+      veh?.spec.aircraftKind,
+      Boolean(veh?.isDrifting),
+      veh?.driftAngleDeg ?? 0,
+      isThrottle,
+      veh?.spec.category,
+      veh?.spec.id,
+      Boolean(veh?.spec.isEV)
     );
 
-    // Notification & Social Feed timeouts
     if (this.notification) {
       this.notification.timer -= dt;
       if (this.notification.timer <= 0) this.notification = null;
@@ -2550,9 +4910,9 @@ export class GameEngine {
       if (this.socialPost.timer <= 0) this.socialPost = null;
     }
 
-    // Interaction prompt check + throttled HUD update (~15 Hz)
+    // Throttled HUD update (~10.5 Hz) to prevent React re-render micro-stutter
     this.hudAccum += dt;
-    if (this.hudAccum >= 0.065) {
+    if (this.hudAccum >= 0.095) {
       this.hudAccum = 0;
       this.currentPrompt = this.computePrompt();
       this.emitHud();
@@ -2563,6 +4923,32 @@ export class GameEngine {
     if (this.autoSaveAccum >= 30) {
       this.autoSaveAccum = 0;
       this.saveGame(false);
+    }
+
+    // 20Hz quantized multiplayer state sync (throttled inside MultiplayerClient)
+    if (this.multiplayer.isInRoom()) {
+      const curVeh = this.vehicles.playerVehicle;
+      const vx = curVeh ? Math.sin(curVeh.yaw) * curVeh.speed : this.player.velocity.x;
+      const vy = curVeh ? 0 : this.player.velocity.y;
+      const vz = curVeh ? Math.cos(curVeh.yaw) * curVeh.speed : this.player.velocity.z;
+      this.multiplayer.sendPlayerInput({
+        x: this.player.position.x,
+        y: this.player.position.y,
+        z: this.player.position.z,
+        yaw: curVeh ? curVeh.yaw : this.player.yaw,
+        vx,
+        vy,
+        vz,
+        protagonist: this.player.protagonist,
+        suit: this.avengers.activeSuit,
+        weapon: this.weapons.equipped,
+        vehicleSpecId: curVeh ? curVeh.spec.id : null,
+        vehicleColor: curVeh ? `#${curVeh.rig.paintMat.color.getHexString()}` : null,
+        inAir: !this.player.isGrounded,
+        isCrouching: this.player.isCrouching,
+        isSwimming: this.player.isSwimming,
+        isSwinging: this.player.isWebSwinging || this.player.isWebZipping,
+      });
     }
   }
 
@@ -2628,7 +5014,7 @@ export class GameEngine {
         }
       }
       for (const n of this.npcs.npcs) {
-        if (n.stunnedTimer > 0) continue;
+        if (n.stunnedTimer > 0 || n.isDormant) continue;
         if (n.isCrewTeammate && Math.abs(n.x - px) < 160 && Math.abs(n.z - pz) < 160) {
           minimapEntities.push({ x: n.x, z: n.z, kind: 'marker', color: '#10b981' });
         } else if (n.isMissionHostile && Math.abs(n.x - px) < 150 && Math.abs(n.z - pz) < 150) {
@@ -2640,6 +5026,69 @@ export class GameEngine {
       }
       if (this.customWaypoint) {
         minimapEntities.push({ x: this.customWaypoint.x, z: this.customWaypoint.z, kind: 'waypoint', color: '#06b6d4' });
+      }
+      // Live Friendly King Kong, Godzilla & ARK Rock Drake radar blips!
+      minimapEntities.push({
+        x: this.kingKong.position.x,
+        z: this.kingKong.position.z,
+        kind: 'king_kong',
+        color: '#f59e0b',
+      });
+      minimapEntities.push({
+        x: this.godzilla.position.x,
+        z: this.godzilla.position.z,
+        kind: 'godzilla',
+        color: '#22d3ee',
+      });
+      minimapEntities.push({
+        x: this.rockDrake.position.x,
+        z: this.rockDrake.position.z,
+        kind: 'rock_drake',
+        color: '#22d3ee',
+      });
+      // Live Fjordur Dinosaur Ecosystem radar blips (within 210m)
+      for (const d of this.dinos.dinos) {
+        if (d.aiState === 'DEAD' || d.isRidden) continue;
+        if (Math.abs(d.position.x - px) < 210 && Math.abs(d.position.z - pz) < 210) {
+          minimapEntities.push({
+            x: d.position.x,
+            z: d.position.z,
+            kind: 'dino',
+            color:
+              d.aiState === 'HOSTILE'
+                ? '#ef4444'
+                : d.aiState === 'FLEE'
+                ? '#fde047'
+                : d.spec.category === 'special'
+                ? '#38bdf8'
+                : d.spec.category === 'aquatic'
+                ? '#2dd4bf'
+                : '#4ade80',
+          });
+        }
+      }
+      // Live Online Multiplayer Players & Supply Crates on GPS radar & full map
+      if (this.multiplayer.isInRoom()) {
+        for (const c of this.multiplayer.crates) {
+          if (!c.active) continue;
+          minimapEntities.push({
+            x: c.x,
+            z: c.z,
+            kind: 'supply_crate',
+            color: c.kind === 'bounty' ? '#f59e0b' : c.kind === 'overcharge' ? '#d946ef' : '#22d3ee',
+          });
+        }
+        for (const rp of this.multiplayer.players.values()) {
+          if (rp.id === this.multiplayer.selfId || !rp.connected) continue;
+          minimapEntities.push({
+            x: rp.x,
+            z: rp.z,
+            kind: 'remote_player',
+            color: rp.isHost ? '#f59e0b' : '#22d3ee',
+            yaw: rp.yaw,
+            label: rp.name,
+          });
+        }
       }
     }
 
@@ -2687,9 +5136,12 @@ export class GameEngine {
       airspeedKnots: veh ? Math.round(Math.abs(veh.speed) * 1.94384) : 0,
       gearDown: veh ? veh.gearDown : true,
       driftCombo: {
-        active: Boolean(veh && veh.driftPoints > 40),
+        active: Boolean(veh && (veh.driftPoints > 30 || veh.isDrifting)),
         points: veh?.driftPoints ?? 0,
         multiplier: veh?.driftMultiplier ?? 1,
+        angleDeg: veh?.driftAngleDeg ?? 0,
+        rank: veh?.driftRank ?? 'DRIFT',
+        boostCharge: Math.round(veh?.driftBoostCharge ?? 0),
       },
       stuntBanner: this.stuntBanner,
       heistState: this.heistState
@@ -2708,10 +5160,36 @@ export class GameEngine {
       isRolling: this.player.isRolling,
       isSwimming: this.player.isSwimming,
       isCrouching: this.player.isCrouching,
+      isWallClimbing: !veh && !this.kingKong.isRidden && !this.godzilla.isRidden && !this.rockDrake.isRidden && this.player.isWallClimbing,
+      isWebSwinging: !veh && !this.kingKong.isRidden && !this.godzilla.isRidden && !this.rockDrake.isRidden && (this.player.isWebSwinging || this.player.isWebZipping),
+      isSpiderFlipping: !veh && !this.kingKong.isRidden && !this.godzilla.isRidden && !this.rockDrake.isRidden && this.player.isSpiderFlipping,
+      ridingKong: this.kingKong.isRidden,
+      kongDistance: Math.round(Math.hypot(this.kingKong.position.x - px, this.kingKong.position.z - pz)),
+      kongState: this.kingKong.state,
+      kongSpeedKmh: Math.round(this.kingKong.speedKmh),
+      kongX: this.kingKong.position.x,
+      kongZ: this.kingKong.position.z,
+      ridingGodzilla: this.godzilla.isRidden,
+      godzillaDistance: Math.round(Math.hypot(this.godzilla.position.x - px, this.godzilla.position.z - pz)),
+      godzillaState: this.godzilla.state,
+      godzillaSpeedKmh: Math.round(this.godzilla.speedKmh),
+      godzillaAtomicCharge: Math.round(this.godzilla.atomicCharge),
+      godzillaX: this.godzilla.position.x,
+      godzillaZ: this.godzilla.position.z,
+      ridingDrake: this.rockDrake.isRidden,
+      drakeState: this.rockDrake.state,
+      drakeStamina: Math.round(this.rockDrake.stamina),
+      drakeMaxStamina: this.rockDrake.maxStamina,
+      drakeSpeedKmh: Math.round(this.rockDrake.speedKmh),
+      drakeGlidePitchDeg: this.rockDrake.glidePitchDeg,
+      drakeStalling: this.rockDrake.isStalling,
+      drakeDashTarget: this.rockDrake.dashTargetInfo ? { ...this.rockDrake.dashTargetInfo } : null,
+      ridingDino: Boolean(this.dinos.mountedDino),
+      dinoHud: this.dinos.getHudSnapshot(),
       playerX: px,
       playerY: this.player.position.y,
       playerZ: pz,
-      playerYaw: veh ? veh.yaw : this.player.yaw,
+      playerYaw: veh ? veh.yaw : this.dinos.mountedDino ? this.dinos.mountedDino.yaw : this.player.yaw,
       cameraYaw: this.cameraCtrl.yaw,
       prompt: this.currentPrompt,
       activeMission,
@@ -2732,6 +5210,108 @@ export class GameEngine {
       physicsReady: this.physics.ready,
       minimapEntities,
       fps: this.measuredFps,
+      // New Reactive Sandbox, Sheru Bhai VIP & Chauffeur HUD Fields
+      protagonist: this.player.protagonist,
+      protagonistName:
+        this.player.protagonist === 'spiderman'
+          ? 'Spider-Man'
+          : this.player.protagonist === 'sheru_bhai'
+          ? 'Sheru Bhai'
+          : 'Maya Vance',
+      partnerName:
+        this.player.protagonist === 'spiderman'
+          ? 'Maya Vance'
+          : this.player.protagonist === 'sheru_bhai'
+          ? 'Bodyguard Squad'
+          : 'Spider-Man',
+      partnerCalledIn: this.player.partnerCalledIn,
+      relationshipMeter: this.relationshipMeter,
+      relationshipTier:
+        this.relationshipMeter >= 88
+          ? 'Deeply Romantic'
+          : this.relationshipMeter >= 70
+          ? 'Romantic Flame'
+          : this.relationshipMeter >= 45
+          ? 'Ride or Die'
+          : 'Platonic Partners',
+      focusMeter: Math.round(this.focusMeter),
+      focusActive: this.focusActive,
+      shoulderSide: this.cameraCtrl.shoulderSide,
+      carriedWeapons: [...this.weapons.carriedGuns],
+      trunkWeapons: [...this.weapons.trunkGuns],
+      trunkLoot: (() => {
+        const tv = this.nearTrunkVehicleId
+          ? this.vehicles.vehicles.find((v) => v.id === this.nearTrunkVehicleId)
+          : veh;
+        return tv ? tv.trunkLoot : 0;
+      })(),
+      vehicleFuel: veh ? Math.round(veh.fuel) : 100,
+      vehicleDoorsOpen: Boolean(veh?.doorsOpen),
+      nearTrunkVehicleId: this.nearTrunkVehicleId,
+      streetHeatLevel: this.streetRep.streetHeatLevel,
+      streetHeatProgress: Math.round(this.streetRep.streetHeatProgress),
+      witnessAlertCount: this.streetRep.witnessAlertCount,
+      cameraAlertActive: this.streetRep.cameraAlertActive,
+      profileSpotted: this.streetRep.profileSpotted,
+      inAlleyHideout: this.streetRep.inAlleyHideout,
+      headphonesOn: this.audio.headphonesOn,
+      chauffeurActive: Boolean(veh?.chauffeurActive),
+      isRollsRoyce: veh?.spec.id === 'rolls_royce_phantom',
+      bodyguardCount: this.npcs.getActiveCrewCount(),
+      // State of Leonida RPG, 4-Icon Profiling, Hit Markers & Sheru Syndicate
+      overheal: Math.round(this.player.overheal),
+      maxOverheal: this.player.maxOverheal,
+      muscle: Math.round(this.player.muscle),
+      weight: Math.round(this.player.weight),
+      fatigue: Math.round(this.player.fatigue),
+      hairGrowth: Math.round(this.player.hairGrowth),
+      vaultCash: this.economy.vaultCash,
+      wearingMask: this.player.wearingMask,
+      duckingInCar: Boolean(veh?.duckingInCar),
+      isProne: this.player.isProne,
+      faceRecognized: this.streetRep.faceRecognized,
+      outfitRecognized: this.streetRep.outfitRecognized,
+      weaponRecognized: this.streetRep.weaponRecognized,
+      vehicleRecognized: this.streetRep.vehicleRecognized,
+      criminalKarma: Math.round(this.streetRep.criminalKarma),
+      criminalTier: this.streetRep.getCriminalTier(),
+      sheruRespect: Math.round(this.streetRep.sheruRespect),
+      hitMarker: this.hitMarker ? { color: this.hitMarker.color, seq: this.hitMarker.seq } : null,
+      crosshairSpread: Math.min(
+        1,
+        Math.max(0.05, this.weapons.weaponBloom * 0.65 + (this.player.isAiming ? 0.08 : 0.35))
+      ),
+      grenadeCount: this.weapons.grenadeCount,
+      vehicleIsEV: Boolean(veh?.spec.isEV),
+      vehicleEngineRunning: Boolean(veh?.engineRunning),
+      activeWeatherLabel: this.weather.getWeatherLabel(),
+      nearbyWildlifeLabel: this.insideInterior
+        ? null
+        : this.world.leonidaExpansion.getNearestWildlifeLabel(this.player.position.x, this.player.position.z),
+      // Avengers Suits, Titan Arena & Walkable Luxury Yacht
+      activeSuit: this.avengers.activeSuit,
+      suitName: this.avengers.getCurrentSpec()?.name || '',
+      suitPowers: (() => {
+        const sp = this.avengers.getCurrentSpec();
+        if (!sp) return null;
+        return {
+          primary: sp.primaryPower,
+          signature: sp.signaturePower,
+          ultimate: sp.ultimatePower,
+          mobility: sp.mobilityPower,
+          primaryCd: Number(this.avengers.primaryCd.toFixed(1)),
+          signatureCd: Number(this.avengers.signatureCd.toFixed(1)),
+          ultimateCd: Number(this.avengers.ultimateCd.toFixed(1)),
+          canFly: sp.canFly,
+          isFlying: this.avengers.isFlying,
+          accentColor: sp.accentColor,
+        };
+      })(),
+      arenaState: this.titanArena.getArenaSnapshot(this.player.position, this.godzilla, this.kingKong),
+      nearBoatDeck: this.player.externalDeckY !== null,
+      multiplayer: this.multiplayer.isInRoom() || this.multiplayer.connectionState !== 'offline'
+        ? this.multiplayer.getHudState()
+        : null,
     });
   }
 
@@ -2753,15 +5333,23 @@ export class GameEngine {
     window.removeEventListener('touchcancel', this.boundTouchEnd);
     document.removeEventListener('pointerlockchange', this.boundPointerLockChange);
     window.removeEventListener('resize', this.boundResize);
+    window.removeEventListener('orientationchange', this.boundResize);
+    window.visualViewport?.removeEventListener('resize', this.boundResize);
 
+    this.postPass?.dispose();
+    this.composerTarget?.dispose();
+    this.multiplayer.dispose();
+    this.remotePlayers.dispose();
     this.physics.dispose();
+    this.avengers.dispose();
+    this.godzilla.dispose();
+    this.rockDrake.dispose();
+    this.dinos.dispose();
     this.vfx.dispose();
     this.world.dispose();
     this.weather.dispose();
     this.textures.dispose();
     this.audio.dispose();
-    this.postPass?.dispose();
-    this.composer?.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);

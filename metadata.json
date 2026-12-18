@@ -1,5 +1,5 @@
 {
-  "name": "Project Vice City",
+  "name": "Solana-Bay",
   "description": "An open-world 3D coastal action-adventure game set in Solana Bay, featuring driving, living NPCs, shops, banking, missions, police pursuits, and dynamic weather.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

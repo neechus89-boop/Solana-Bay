@@ -1,8 +1,106 @@
-export type WeatherType = 'clear' | 'cloudy' | 'rain';
-export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra';
+import type { ChatFeedItem, MatchMode, RemotePlayerState, RoomStatus, SupplyCrateState } from '../shared/multiplayerTypes';
+
+export type WeatherType = 'clear' | 'cloudy' | 'rain' | 'tropical_storm' | 'hurricane' | 'tornado';
+export type GraphicsQuality = 'low' | 'medium' | 'high' | 'ultra' | 'cinematic';
 export type CameraMode = 'fpv' | 'chase' | 'hood' | 'cinematic';
 export type PhoneCameraMode = 'off' | 'rear' | 'selfie';
-export type PhotoFilterId = 'natural' | 'golden' | 'cinema' | 'noir';
+export type PhotoFilterId = 'natural' | 'golden' | 'cinema' | 'noir' | 'neon_shades' | 'vice_vhs' | 'crown' | 'comic';
+export type ProtagonistId = 'spiderman' | 'maya' | 'sheru_bhai';
+export type AvengersSuitId =
+  | 'none'
+  | 'iron_man'
+  | 'hulkbuster'
+  | 'hulk'
+  | 'thor'
+  | 'loki'
+  | 'doctor_doom'
+  | 'spiderman'
+  | 'captain_america'
+  | 'dr_strange'
+  | 'black_panther';
+
+export interface AvengersSuitSpec {
+  id: AvengersSuitId;
+  name: string;
+  alias: string;
+  accentColor: string;
+  primaryColor: string;
+  secondaryColor: string;
+  scale: number;
+  canFly: boolean;
+  superLeap: boolean;
+  wallClimb: boolean;
+  primaryPower: string;
+  signaturePower: string;
+  ultimatePower: string;
+  mobilityPower: string;
+  description: string;
+}
+
+export type RockDrakeState = 'GROUND' | 'GLIDING' | 'CLIMBING' | 'DASHING';
+export type DinoSpeciesId =
+  | 'trex'
+  | 'spinosaurus'
+  | 'triceratops'
+  | 'stegosaurus'
+  | 'pteranodon'
+  | 'argentavis'
+  | 'raptor'
+  | 'sabertooth'
+  | 'megalodon'
+  | 'mosasaurus'
+  | 'managarmr'
+  | 'griffin'
+  | 'shadowmane'
+  | 'desmodus'
+  | 'rock_drake';
+export type DinoAIState = 'PASSIVE' | 'FLEE' | 'HOSTILE' | 'DEAD';
+export type DinoMoveMode = 'GROUND' | 'FLYING' | 'GLIDING' | 'DIVING' | 'SWIMMING' | 'CLIMBING' | 'DASHING';
+
+export interface DinoAbilityHudSlot {
+  key: string;
+  label: string;
+  cooldown: number;
+  maxCooldown: number;
+  active?: boolean;
+}
+
+export interface DinoHudState {
+  id: string;
+  species: DinoSpeciesId;
+  name: string;
+  category: 'apex' | 'herbivore' | 'flyer' | 'runner' | 'aquatic' | 'special';
+  mode: DinoMoveMode;
+  health: number;
+  maxHealth: number;
+  stamina: number;
+  maxStamina: number;
+  speedKmh: number;
+  altitudeOrDepth: number;
+  isUnderwater: boolean;
+  cloaked: boolean;
+  nightVision: boolean;
+  stalling: boolean;
+  hostileCount: number;
+  abilities: DinoAbilityHudSlot[];
+  targetReticle?: { valid: boolean; label: string; distance: number; isWall?: boolean; hasStamina: boolean } | null;
+}
+
+export type StockSymbol = 'APEX' | 'PCGO' | 'SOLT' | 'MIRG' | 'BAYX';
+
+export interface StockQuote {
+  symbol: StockSymbol;
+  name: string;
+  sector: string;
+  price: number;
+  basePrice: number;
+  changePct: number;
+  history: number[];
+  sharesOwned: number;
+  avgCost: number;
+  rivalCategories: VehicleCategory[];
+  color: string;
+}
 
 export interface PhonePhoto {
   id: string;
@@ -77,7 +175,33 @@ export type DistrictId =
   | 'lighthouse_point'
   | 'pawn_district'
   | 'emerald_cay'
-  | 'north_canyon';
+  | 'north_canyon'
+  | 'mach_flats'
+  | 'drift_arena'
+  | 'outer_autobahn'
+  | 'midtown_spires'
+  | 'harborview_towers'
+  | 'westgate_skyline'
+  | 'kong_sanctuary'
+  | 'neon_boardwalk'
+  | 'burj_plaza'
+  | 'eiffel_park'
+  | 'kerala_kochi'
+  | 'munnar_hills'
+  | 'leonida_keys'
+  | 'grassrivers'
+  | 'port_gellhorn'
+  | 'ambrosia'
+  | 'mount_kalaga'
+  | 'fjordur_vardiland'
+  | 'fjordur_vannaland'
+  | 'fjordur_balheimr'
+  | 'fjordur_sound'
+  | 'mach_hypersonic'
+  | 'avengers_tower'
+  | 'titan_arena'
+  | 'railway_central'
+  | 'yacht_marina';
 
 export type InteriorId =
   | 'bank'
@@ -122,7 +246,9 @@ export type ShopType =
   | 'surplus'
   | 'flight_school'
   | 'arcade'
-  | 'hangar';
+  | 'hangar'
+  | 'pharmacy'
+  | 'bjp';
 
 export type VehicleCategory =
   | 'sports'
@@ -145,7 +271,8 @@ export type VehicleCategory =
   | 'tank'
   | 'plane'
   | 'jet'
-  | 'helicopter';
+  | 'helicopter'
+  | 'boat';
 
 export type NPCCategory =
   | 'pedestrian'
@@ -214,6 +341,10 @@ export interface VehicleSpec {
   liftFactor?: number;
   rollRate?: number;
   driftGrip?: number; // Lower = easier / wider drift slide
+  isEV?: boolean;
+  isAirboat?: boolean;
+  isBoat?: boolean;
+  isOffroad?: boolean;
 }
 
 export interface OwnedVehicle {
@@ -255,7 +386,7 @@ export interface InventoryItem {
 export interface ShopItem {
   id: string;
   name: string;
-  shop: 'restaurant' | 'convenience' | 'electronics' | 'coffee' | 'nightclub' | 'surplus' | 'arcade';
+  shop: 'restaurant' | 'convenience' | 'electronics' | 'coffee' | 'nightclub' | 'surplus' | 'arcade' | 'pharmacy' | 'bjp';
   price: number;
   category: 'food' | 'snack' | 'medical' | 'electronics' | 'drink' | 'tactical';
   healthRestore?: number;
@@ -340,8 +471,15 @@ export interface MapMarker {
     | 'forest'
     | 'pawn'
     | 'surplus'
+    | 'landmark'
+    | 'kerala'
     | 'flight_school'
-    | 'arcade';
+    | 'arcade'
+    | 'wildlife'
+    | 'activity'
+    | 'syndicate'
+    | 'fjordur'
+    | 'transit';
   interiorId?: InteriorId;
   shopType?: ShopType;
   robbable?: boolean;
@@ -453,9 +591,10 @@ export interface SaveData {
 export interface MinimapEntity {
   x: number;
   z: number;
-  kind: 'vehicle' | 'police' | 'npc' | 'hostile' | 'marker' | 'waypoint' | 'mission' | 'aircraft';
+  kind: 'vehicle' | 'police' | 'npc' | 'hostile' | 'marker' | 'waypoint' | 'mission' | 'aircraft' | 'king_kong' | 'rock_drake' | 'dino' | 'godzilla' | 'remote_player' | 'supply_crate';
   color: string;
   yaw?: number;
+  label?: string;
 }
 
 export interface InteractionPrompt {
@@ -474,7 +613,18 @@ export interface InteractionPrompt {
     | 'rest_apartment'
     | 'rest_safehouse'
     | 'start_mission'
-    | 'open_hangar';
+    | 'open_hangar'
+    | 'ride_kong'
+    | 'ride_drake'
+    | 'ride_dino'
+    | 'ride_godzilla'
+    | 'open_trunk'
+    | 'refuel_vehicle'
+    | 'alley_disguise'
+    | 'kerala_chaya'
+    | 'equip_suit'
+    | 'arena_control'
+    | 'board_train';
   targetId: string;
 }
 
@@ -498,6 +648,9 @@ export interface DriftHudState {
   active: boolean;
   points: number;
   multiplier: number;
+  angleDeg: number;
+  rank: string;
+  boostCharge: number; // 0..100
 }
 
 export interface HUDSnapshot {
@@ -553,6 +706,32 @@ export interface HUDSnapshot {
   isRolling: boolean;
   isSwimming: boolean;
   isCrouching: boolean;
+  isWallClimbing?: boolean;
+  isWebSwinging?: boolean;
+  isSpiderFlipping?: boolean;
+  ridingKong?: boolean;
+  kongDistance?: number;
+  kongState?: string;
+  kongSpeedKmh?: number;
+  kongX?: number;
+  kongZ?: number;
+  ridingGodzilla?: boolean;
+  godzillaDistance?: number;
+  godzillaState?: string;
+  godzillaSpeedKmh?: number;
+  godzillaAtomicCharge?: number;
+  godzillaX?: number;
+  godzillaZ?: number;
+  ridingDrake?: boolean;
+  drakeState?: RockDrakeState;
+  drakeStamina?: number;
+  drakeMaxStamina?: number;
+  drakeSpeedKmh?: number;
+  drakeGlidePitchDeg?: number;
+  drakeStalling?: boolean;
+  drakeDashTarget?: { valid: boolean; distance: number; isWall: boolean; hasStamina: boolean } | null;
+  ridingDino?: boolean;
+  dinoHud?: DinoHudState | null;
   playerX: number;
   playerY: number;
   playerZ: number;
@@ -574,7 +753,281 @@ export interface HUDSnapshot {
   physicsReady: boolean;
   minimapEntities: MinimapEntity[];
   fps: number;
+  // Triple Protagonists & Relationship Meter (Spider-Man, Maya Vance, Sheru Bhai)
+  protagonist: ProtagonistId;
+  protagonistName: string;
+  partnerName: string;
+  chauffeurActive?: boolean;
+  isRollsRoyce?: boolean;
+  bodyguardCount?: number;
+  partnerCalledIn: boolean;
+  relationshipMeter: number;
+  relationshipTier: string;
+  // Grounded Combat, Loadout, Shoulder-Swap & Focus
+  focusMeter: number;
+  focusActive: boolean;
+  shoulderSide: 'right' | 'left';
+  carriedWeapons: WeaponId[];
+  trunkWeapons: WeaponId[];
+  trunkLoot: number;
+  // Interactive Vehicles (Fuel, Doors, Trunk)
+  vehicleFuel: number;
+  vehicleDoorsOpen: boolean;
+  nearTrunkVehicleId: string | null;
+  // Witness-Based Street Reputation & Disguise (Police Disabled)
+  streetHeatLevel: number;
+  streetHeatProgress: number;
+  witnessAlertCount: number;
+  cameraAlertActive: boolean;
+  profileSpotted: boolean;
+  inAlleyHideout: boolean;
+  // Headphones On-Foot Radio
+  headphonesOn: boolean;
+  // State of Leonida Survival, Body RPG, Overheal & 3-Tier Economy
+  overheal: number;
+  maxOverheal: number;
+  muscle: number;
+  weight: number;
+  fatigue: number;
+  hairGrowth: number;
+  vaultCash: number;
+  // Identity Profiling, Disguise & 5-Tier Criminal Profile
+  wearingMask: boolean;
+  duckingInCar: boolean;
+  isProne: boolean;
+  faceRecognized: boolean;
+  outfitRecognized: boolean;
+  weaponRecognized: boolean;
+  vehicleRecognized: boolean;
+  criminalKarma: number;
+  criminalTier: string;
+  sheruRespect: number;
+  // Tactical Combat, Grenades & Vehicle Detail
+  hitMarker: { color: 'white' | 'yellow' | 'red' | 'gold'; seq: number } | null;
+  crosshairSpread?: number;
+  grenadeCount: number;
+  vehicleIsEV: boolean;
+  vehicleEngineRunning: boolean;
+  activeWeatherLabel: string;
+  nearbyWildlifeLabel: string | null;
+  // Avengers Tower, Explorable Suit Armory, SpaceGodzilla vs King Kong Arena & Yacht
+  activeSuit: AvengersSuitId;
+  suitName: string;
+  suitPowers: {
+    primary: string;
+    signature: string;
+    ultimate: string;
+    mobility: string;
+    primaryCd: number;
+    signatureCd: number;
+    ultimateCd: number;
+    canFly: boolean;
+    isFlying: boolean;
+    accentColor: string;
+  } | null;
+  arenaState: {
+    active: boolean;
+    kongHp: number;
+    kongMaxHp: number;
+    spaceGodzillaHp: number;
+    spaceGodzillaMaxHp: number;
+    winner: string | null;
+    distance: number;
+  } | null;
+  nearBoatDeck?: boolean;
+  multiplayer?: {
+    connectionState: 'offline' | 'connecting' | 'connected' | 'reconnecting';
+    roomCode: string | null;
+    mode: MatchMode;
+    isPrivate: boolean;
+    status: RoomStatus;
+    selfId: string | null;
+    isHost: boolean;
+    timeLeftSec: number;
+    targetScore: number;
+    winnerId: string | null;
+    winnerName: string | null;
+    pingMs: number;
+    spawnProtectMs: number;
+    players: RemotePlayerState[];
+    crates: SupplyCrateState[];
+    chat: ChatFeedItem[];
+    lastError: string | null;
+  } | null;
 }
+
+export const AVENGERS_SUIT_CATALOG: Record<Exclude<AvengersSuitId, 'none'>, AvengersSuitSpec> = {
+  iron_man: {
+    id: 'iron_man',
+    name: 'Iron Man Mark 85',
+    alias: 'Tony Stark',
+    accentColor: '#38bdf8',
+    primaryColor: '#b91c1c',
+    secondaryColor: '#facc15',
+    scale: 1.04,
+    canFly: true,
+    superLeap: false,
+    wallClimb: false,
+    primaryPower: 'Repulsor Blasts',
+    signaturePower: 'Micro-Missile Salvo',
+    ultimatePower: 'Chest Unibeam Laser',
+    mobilityPower: 'Mach Thruster Flight (Hold Space)',
+    description: 'Nanotech bleeding-edge armor with arc reactor chest beam, dual palm repulsors, and supersonic flight.',
+  },
+  hulkbuster: {
+    id: 'hulkbuster',
+    name: 'Hulkbuster Mark 44',
+    alias: 'Veronica Exo-Suit',
+    accentColor: '#38bdf8',
+    primaryColor: '#991b1b',
+    secondaryColor: '#eab308',
+    scale: 1.66,
+    canFly: true,
+    superLeap: true,
+    wallClimb: false,
+    primaryPower: 'Jackhammer Seismic Punch',
+    signaturePower: 'Heavy Repulsor Barrage',
+    ultimatePower: 'Veronica Orbital Unibeam',
+    mobilityPower: 'Heavy Jump-Jet Flight (Hold Space)',
+    description: 'Massive 3.1m Veronica exo-frame built to withstand SpaceGodzilla and Hulk impacts.',
+  },
+  hulk: {
+    id: 'hulk',
+    name: 'The Incredible Hulk',
+    alias: 'Bruce Banner',
+    accentColor: '#4ade80',
+    primaryColor: '#15803d',
+    secondaryColor: '#4c1d95',
+    scale: 1.5,
+    canFly: false,
+    superLeap: true,
+    wallClimb: false,
+    primaryPower: 'Gamma Crater Smash',
+    signaturePower: 'Sonic Thunderclap',
+    ultimatePower: 'Worldbreaker Ground Shatter',
+    mobilityPower: 'Gamma Super-Leap (Space)',
+    description: 'Unstoppable gamma titan capable of 30m sky-leaps and earth-shattering shockwaves.',
+  },
+  thor: {
+    id: 'thor',
+    name: 'Thor Odinson',
+    alias: 'God of Thunder',
+    accentColor: '#60a5fa',
+    primaryColor: '#1e293b',
+    secondaryColor: '#dc2626',
+    scale: 1.08,
+    canFly: true,
+    superLeap: false,
+    wallClimb: false,
+    primaryPower: 'Mjolnir Lightning Strike',
+    signaturePower: 'Sky Thunder Call',
+    ultimatePower: 'Bifrost Stormbreaker Tempest',
+    mobilityPower: 'Mjolnir Spin Flight (Hold Space)',
+    description: 'Wields enchanted Mjolnir to summon sky-splitting lightning bolts and soar through storms.',
+  },
+  loki: {
+    id: 'loki',
+    name: 'Loki Laufeyson',
+    alias: 'God of Mischief',
+    accentColor: '#10b981',
+    primaryColor: '#064e3b',
+    secondaryColor: '#facc15',
+    scale: 1.02,
+    canFly: false,
+    superLeap: true,
+    wallClimb: false,
+    primaryPower: 'Chitauri Scepter Blast',
+    signaturePower: 'Illusion Decoy & Blink',
+    ultimatePower: 'Asgardian Emerald Nova',
+    mobilityPower: 'Mystic Shadow Leap (Space)',
+    description: 'Horned Asgardian sorcerer casting emerald illusions, blink teleports, and scepter bolts.',
+  },
+  doctor_doom: {
+    id: 'doctor_doom',
+    name: 'Doctor Doom',
+    alias: 'Victor Von Doom',
+    accentColor: '#22c55e',
+    primaryColor: '#14532d',
+    secondaryColor: '#94a3b8',
+    scale: 1.07,
+    canFly: true,
+    superLeap: false,
+    wallClimb: false,
+    primaryPower: 'Latverian Arcane Bolts',
+    signaturePower: 'Doom Force-Field Dome',
+    ultimatePower: 'Cosmic Doom Lightning',
+    mobilityPower: 'Armored Sorcerer Hover (Hold Space)',
+    description: 'Titanium armor fused with dark Latverian sorcery, mystic energy barriers, and arcane lightning.',
+  },
+  spiderman: {
+    id: 'spiderman',
+    name: 'Iron Spider Suit',
+    alias: 'Peter Parker',
+    accentColor: '#facc15',
+    primaryColor: '#dc2626',
+    secondaryColor: '#1d4ed8',
+    scale: 1.0,
+    canFly: false,
+    superLeap: true,
+    wallClimb: true,
+    primaryPower: 'Web-Zip & Strike',
+    signaturePower: 'Pendulum Web-Swing (RMB/Q)',
+    ultimatePower: 'Web-Blossom Shock Surge',
+    mobilityPower: 'Wall-Climb & Web-Swing',
+    description: 'Stark nanotech Iron Spider armor with wall-crawling, web-swinging, and mechanical gold arms.',
+  },
+  captain_america: {
+    id: 'captain_america',
+    name: 'Captain America',
+    alias: 'Steve Rogers',
+    accentColor: '#3b82f6',
+    primaryColor: '#1e3a8a',
+    secondaryColor: '#dc2626',
+    scale: 1.04,
+    canFly: false,
+    superLeap: true,
+    wallClimb: false,
+    primaryPower: 'Vibranium Shield Bash',
+    signaturePower: 'Ricochet Shield Throw',
+    ultimatePower: 'Star-Spangled Shockwave',
+    mobilityPower: 'Super-Soldier Sprint & Vault',
+    description: 'Super-soldier agility paired with an indestructible star-spangled Vibranium shield.',
+  },
+  dr_strange: {
+    id: 'dr_strange',
+    name: 'Doctor Strange',
+    alias: 'Sorcerer Supreme',
+    accentColor: '#f97316',
+    primaryColor: '#1e3a8a',
+    secondaryColor: '#b91c1c',
+    scale: 1.02,
+    canFly: true,
+    superLeap: false,
+    wallClimb: false,
+    primaryPower: 'Eldritch Mandala Bolts',
+    signaturePower: 'Tao Mandala Mystic Shield',
+    ultimatePower: 'Images of Ikonn Ring Burst',
+    mobilityPower: 'Cloak of Levitation (Hold Space)',
+    description: 'Master of the Mystic Arts hovering with the Cloak of Levitation and golden Eldritch mandalas.',
+  },
+  black_panther: {
+    id: 'black_panther',
+    name: 'Black Panther',
+    alias: 'T’Challa',
+    accentColor: '#a855f7',
+    primaryColor: '#09090b',
+    secondaryColor: '#c084fc',
+    scale: 1.02,
+    canFly: false,
+    superLeap: true,
+    wallClimb: true,
+    primaryPower: 'Vibranium Claw Slash',
+    signaturePower: 'Kinetic Energy Discharge',
+    ultimatePower: 'Wakandan Purple Shockwave',
+    mobilityPower: 'Panther Leap & Wall-Sprint',
+    description: 'Kinetic-absorbing Vibranium habit storing impact energy for violet shockwave bursts.',
+  },
+};
 
 // ---------- STATIC GAME CATALOGS ----------
 
@@ -776,6 +1229,96 @@ export const WEAPON_CATALOG: Record<WeaponId, WeaponSpec> = {
 };
 
 export const VEHICLE_CATALOG: Record<string, VehicleSpec> = {
+  rolls_royce_phantom: {
+    id: 'rolls_royce_phantom',
+    name: 'Rolls-Royce Phantom VIP',
+    category: 'sedan',
+    price: 450000,
+    topSpeed: 76, // ~274 km/h effortless twin-turbo V12 glide
+    accel: 34,
+    brake: 52,
+    handling: 2.6,
+    driftGrip: 0.78,
+    maxHealth: 260,
+    defaultColor: 0xf8fafc,
+    purchasable: true,
+    width: 2.12,
+    height: 1.58,
+    length: 5.75,
+    description: 'Sheru Bhai’s bespoke Pearl-White & Obsidian Phantom with golden Spirit of Ecstasy, Pantheon chrome grille & dedicated Chauffeur Auto-Drive.',
+  },
+  lamborghini_revuelto: {
+    id: 'lamborghini_revuelto',
+    name: 'Lamborghini Revuelto V12',
+    category: 'hypercar',
+    price: 620000,
+    topSpeed: 112, // ~403 km/h screaming naturally-aspirated V12 hybrid
+    accel: 54,
+    brake: 74,
+    handling: 3.3,
+    driftGrip: 0.72,
+    maxHealth: 210,
+    defaultColor: 0xfacc15,
+    purchasable: true,
+    width: 2.18,
+    height: 1.12,
+    length: 4.94,
+    description: 'Flagship Italian V12 hybrid flagship with razor Y-signature LEDs, exposed glass V12 engine bay, carbon aero diffuser & high-mount hexagonal exhausts.',
+  },
+  lamborghini_huracan: {
+    id: 'lamborghini_huracan',
+    name: 'Lamborghini Huracán STO',
+    category: 'supercar',
+    price: 365000,
+    topSpeed: 96, // ~345 km/h track-tuned V10/V12 Italian bull
+    accel: 46,
+    brake: 68,
+    handling: 3.45,
+    driftGrip: 0.74,
+    maxHealth: 190,
+    defaultColor: 0x22c55e,
+    purchasable: true,
+    width: 2.12,
+    height: 1.14,
+    length: 4.58,
+    description: 'Street-legal track supercar with swan-neck carbon GT wing, aggressive front splitter, screaming Italian exhaust pops & razor cornering.',
+  },
+  apex_mach10000: {
+    id: 'apex_mach10000',
+    name: 'Apex Quantum-X 10000',
+    category: 'hypercar',
+    price: 1250000,
+    topSpeed: 980, // ~2,778 m/s (10,000 km/h) under Endless Quantum Nitro!
+    accel: 245,
+    brake: 320,
+    handling: 2.95,
+    maxHealth: 420,
+    width: 2.48,
+    height: 1.0,
+    length: 6.15,
+    defaultColor: 0x06b6d4,
+    purchasable: true,
+    driftGrip: 0.72,
+    description: 'Twin-scramjet quantum land-speed prototype engineered to shatter 10,000 km/h on the 18 km Hypersonic Speedway.',
+  },
+  apex_mach1000: {
+    id: 'apex_mach1000',
+    name: 'Apex Thrust-X 1000',
+    category: 'hypercar',
+    price: 185000,
+    topSpeed: 190.5,
+    accel: 78,
+    brake: 96,
+    handling: 3.15,
+    maxHealth: 260,
+    width: 2.34,
+    height: 1.02,
+    length: 5.55,
+    defaultColor: 0x26262a,
+    purchasable: true,
+    driftGrip: 0.66,
+    description: 'Twin-turbine matte carbon land-speed hyperjet engineered to shatter 1000 km/h on Endless Nitro.',
+  },
   solaris_gt: {
     id: 'solaris_gt',
     name: 'Solaris GT Coupe',
@@ -1435,6 +1978,161 @@ export const VEHICLE_CATALOG: Record<string, VehicleSpec> = {
     rollRate: 1.4,
     description: 'Vertical-takeoff twin-turbine helicopter. Hold Space to ascend, C to descend.',
   },
+  swamp_airboat: {
+    id: 'swamp_airboat',
+    name: 'Grassrivers Gator Airboat',
+    category: 'buggy',
+    price: 18500,
+    topSpeed: 38,
+    accel: 24,
+    brake: 20,
+    handling: 3.1,
+    maxHealth: 155,
+    width: 2.25,
+    height: 1.85,
+    length: 4.85,
+    defaultColor: 0x15803d,
+    purchasable: true,
+    isAirboat: true,
+    isOffroad: true,
+    driftGrip: 0.56,
+    description: 'Rear-fan flat-bottom swamp airboat built to skim effortlessly across Grassrivers wetlands and mud.',
+  },
+  mud_truck_4x4: {
+    id: 'mud_truck_4x4',
+    name: 'Kalaga MudRunner 4x4',
+    category: 'pickup',
+    price: 32000,
+    topSpeed: 39,
+    accel: 22,
+    brake: 24,
+    handling: 2.6,
+    maxHealth: 240,
+    width: 2.38,
+    height: 2.18,
+    length: 5.45,
+    defaultColor: 0xb45309,
+    purchasable: true,
+    isOffroad: true,
+    driftGrip: 0.72,
+    description: 'Lifted off-road mud monster with snorkel intake, built for Mount Kalaga trails and Grassrivers swamp.',
+  },
+  sheru_armored_suv: {
+    id: 'sheru_armored_suv',
+    name: 'Sheru Syndicate Armored Gold SUV',
+    category: 'suv',
+    price: 92000,
+    topSpeed: 46,
+    accel: 26,
+    brake: 31,
+    handling: 2.85,
+    maxHealth: 420,
+    width: 2.32,
+    height: 2.02,
+    length: 5.4,
+    defaultColor: 0x0f172a,
+    purchasable: true,
+    isOffroad: true,
+    driftGrip: 0.78,
+    description: 'Bulletproof obsidian syndicate SUV with brushed 24K gold accents commissioned for Sheru Bhai.',
+  },
+  hyper_ev: {
+    id: 'hyper_ev',
+    name: 'Leonida Volt-X Hyper EV',
+    category: 'hypercar',
+    price: 118000,
+    topSpeed: 76,
+    accel: 46,
+    brake: 44,
+    handling: 3.65,
+    maxHealth: 145,
+    width: 2.18,
+    height: 1.12,
+    length: 4.72,
+    defaultColor: 0x06b6d4,
+    purchasable: true,
+    isEV: true,
+    driftGrip: 0.76,
+    description: 'Quad-motor all-electric hypercar with instant torque and whisper-sharp EV Supercharger support.',
+  },
+  street_escooter: {
+    id: 'street_escooter',
+    name: 'Vice Glide E-Scooter',
+    category: 'motorcycle',
+    price: 1650,
+    topSpeed: 24,
+    accel: 18,
+    brake: 25,
+    handling: 4.4,
+    maxHealth: 65,
+    width: 0.65,
+    height: 1.15,
+    length: 1.42,
+    defaultColor: 0x22d3ee,
+    purchasable: true,
+    isEV: true,
+    driftGrip: 0.72,
+    description: 'Ultra-agile electric boardwalk scooter for weaving through Vice City crowds.',
+  },
+  luxury_yacht: {
+    id: 'luxury_yacht',
+    name: 'Solana Sovereign 52 Yacht',
+    category: 'boat',
+    price: 385000,
+    topSpeed: 42,
+    accel: 18,
+    brake: 22,
+    handling: 2.1,
+    maxHealth: 450,
+    width: 4.8,
+    height: 4.4,
+    length: 14.5,
+    defaultColor: 0xf8fafc,
+    purchasable: true,
+    isBoat: true,
+    driftGrip: 0.7,
+    description: 'Walkable two-deck luxury ocean cruiser with teak aft lounge, flybridge helm, and twin marine turbines.',
+  },
+  ksrtc_bus: {
+    id: 'ksrtc_bus',
+    name: 'KSRTC Super Fast Express',
+    category: 'bus',
+    price: 68000,
+    topSpeed: 34,
+    accel: 14,
+    brake: 24,
+    handling: 1.9,
+    maxHealth: 420,
+    width: 2.6,
+    height: 3.35,
+    length: 11.4,
+    defaultColor: 0xb91c1c,
+    purchasable: true,
+    driftGrip: 0.85,
+    description: 'Authentic Kerala State Road Transport red-cream-yellow express coach serving Kochi & Solana Bay.',
+  },
+  commercial_airliner: {
+    id: 'commercial_airliner',
+    name: 'Solana A350 Widebody Jet',
+    category: 'plane',
+    price: 890000,
+    topSpeed: 138,
+    accel: 34,
+    brake: 42,
+    handling: 1.35,
+    maxHealth: 620,
+    width: 22.0,
+    height: 6.2,
+    length: 22.5,
+    defaultColor: 0xf8fafc,
+    purchasable: true,
+    isAircraft: true,
+    aircraftKind: 'jet',
+    stallSpeed: 24,
+    liftFactor: 1.25,
+    rollRate: 1.15,
+    description: 'Twin-engine widebody commercial airliner stationed at Solana International Airport gates.',
+  },
 };
 
 export const OUTFIT_CATALOG: OutfitSpec[] = [
@@ -1561,6 +2259,67 @@ export const OUTFIT_CATALOG: OutfitSpec[] = [
 ];
 
 export const SHOP_ITEM_CATALOG: ShopItem[] = [
+  // Hospital Pharmacy & Dispensary
+  {
+    id: 'pharmacy_medkit',
+    name: 'Clinical Trauma Medkit',
+    shop: 'pharmacy',
+    price: 120,
+    category: 'medical',
+    healthRestore: 100,
+    description: 'Full sterile emergency medkit restoring 100% health immediately.',
+  },
+  {
+    id: 'pharmacy_overheal',
+    name: 'Regenerative Overheal Serum',
+    shop: 'pharmacy',
+    price: 280,
+    category: 'medical',
+    healthRestore: 120,
+    staminaRestore: 60,
+    description: 'Bio-enhanced hospital serum granting full health + bonus overheal shield.',
+  },
+  {
+    id: 'pharmacy_adrenaline',
+    name: 'Epinephrine Adrenaline Shot',
+    shop: 'pharmacy',
+    price: 160,
+    category: 'medical',
+    healthRestore: 35,
+    staminaRestore: 100,
+    description: 'Instant medical-grade adrenaline surge restoring 100% stamina and focus.',
+  },
+  {
+    id: 'pharmacy_painkillers',
+    name: 'Prescription Painkiller Pack',
+    shop: 'pharmacy',
+    price: 75,
+    category: 'medical',
+    healthRestore: 55,
+    description: 'Fast-acting clinical pain relief pills from Solana General Pharmacy.',
+  },
+  {
+    id: 'pharmacy_iv_drip',
+    name: 'Executive Electrolyte IV Pack',
+    shop: 'pharmacy',
+    price: 220,
+    category: 'medical',
+    healthRestore: 85,
+    hungerRestore: 60,
+    staminaRestore: 100,
+    description: 'Complete hydration and nutrient infusion prescribed by ward doctors.',
+  },
+  {
+    id: 'pharmacy_vitamins',
+    name: 'Solana Immunity Booster',
+    shop: 'pharmacy',
+    price: 95,
+    category: 'medical',
+    healthRestore: 40,
+    hungerRestore: 40,
+    staminaRestore: 45,
+    description: 'Daily high-potency vitamin & mineral capsules.',
+  },
   // Restaurant
   {
     id: 'bistro_paella',
@@ -1785,6 +2544,79 @@ export const SHOP_ITEM_CATALOG: ShopItem[] = [
     hungerRestore: 60,
     description: 'Hot pepperoni slices straight from the arcade counter.',
   },
+  // BJP Kerala Mega Emporium (Kochi Main Avenue)
+  {
+    id: 'bjp_saffron_elixir',
+    name: 'Kesar Saffron Vitality Tonic',
+    shop: 'bjp',
+    price: 45,
+    category: 'drink',
+    healthRestore: 55,
+    staminaRestore: 95,
+    description: 'Warm cardamom & Kashmir saffron tonic brewed fresh at BJP Kerala Emporium.',
+  },
+  {
+    id: 'bjp_sadya_box',
+    name: 'Royal Kerala Sadya Feast Box',
+    shop: 'bjp',
+    price: 75,
+    category: 'food',
+    healthRestore: 70,
+    hungerRestore: 100,
+    staminaRestore: 45,
+    description: 'Banana-leaf Sadya with avial, sambar, payasam & Malabar parotta.',
+  },
+  {
+    id: 'bjp_tea_hamper',
+    name: 'Munnar Gold Tea & Spice Box',
+    shop: 'bjp',
+    price: 110,
+    category: 'snack',
+    healthRestore: 35,
+    hungerRestore: 50,
+    staminaRestore: 100,
+    description: 'Single-estate Munnar loose-leaf tea, Wayanad pepper & Idukki cardamom.',
+  },
+  {
+    id: 'bjp_munnar_honey',
+    name: 'Wild Forest Honey Energy Jar',
+    shop: 'bjp',
+    price: 140,
+    category: 'medical',
+    healthRestore: 90,
+    staminaRestore: 90,
+    description: 'Pure Western Ghats forest honey infused with Ayurvedic recovery herbs.',
+  },
+  {
+    id: 'bjp_armor_jacket',
+    name: 'Kochi Shield Tactical Vest',
+    shop: 'bjp',
+    price: 480,
+    category: 'tactical',
+    healthRestore: 100,
+    staminaRestore: 60,
+    description: 'Reinforced carbon-weave street jacket granting full trauma protection.',
+  },
+  {
+    id: 'bjp_quantum_cell',
+    name: 'Bharat Quantum Power Pack',
+    shop: 'bjp',
+    price: 320,
+    category: 'electronics',
+    staminaRestore: 100,
+    healthRestore: 40,
+    description: 'High-density pocket booster cell for marathon sprints & long-haul drives.',
+  },
+  {
+    id: 'bjp_hit_spray',
+    name: 'HIT Anti-Roach Repellent',
+    shop: 'bjp',
+    price: 40,
+    category: 'tactical',
+    staminaRestore: 60,
+    healthRestore: 20,
+    description: 'Iconic red-nozzle HIT cockroach & pest repellent spray — instant bug-free freshness & burst!',
+  },
 ];
 
 export const DISTRICT_ZONES: DistrictZone[] = [
@@ -1795,25 +2627,51 @@ export const DISTRICT_ZONES: DistrictZone[] = [
   { id: 'safehouse_villa', name: 'Paloma Bluff Safehouse', subtitle: 'Private Villa, Garage & Hangar', minX: 180, maxX: 340, minZ: -380, maxZ: -195, color: '#2dd4bf' },
   { id: 'dunes_cape', name: 'Golden Dunes Cape', subtitle: 'Rolling Coastal Sand Dunes', minX: 185, maxX: 280, minZ: 180, maxZ: 340, color: '#f59e0b' },
   { id: 'lighthouse_point', name: 'Lighthouse Point', subtitle: 'Southern Coastal Beacon', minX: 175, maxX: 275, minZ: 340, maxZ: 450, color: '#fde047' },
+  { id: 'yacht_marina', name: 'Golden Coast Yacht Marina', subtitle: 'Walkable Luxury Yachts & Pier', minX: 200, maxX: 290, minZ: 42, maxZ: 110, color: '#06b6d4' },
   { id: 'beach', name: 'Golden Coast Beach', subtitle: 'Shoreline & Boardwalk', minX: 155, maxX: 320, minZ: -195, maxZ: 180, color: '#fbbf24' },
   { id: 'villas', name: 'Paloma Luxury Villas', subtitle: 'Hillside Estates', minX: 20, maxX: 165, minZ: -260, maxZ: -110, color: '#34d399' },
   { id: 'residential', name: 'Vista Residential', subtitle: 'Apartments & Parks', minX: -185, maxX: -90, minZ: -110, maxZ: 70, color: '#60a5fa' },
   { id: 'suburbs', name: 'Palm Suburbs', subtitle: 'Quiet Neighborhoods', minX: -245, maxX: -90, minZ: -245, maxZ: -110, color: '#4ade80' },
   { id: 'mall', name: 'Bayside Shopping Mall', subtitle: 'Retail & Dealership', minX: -90, maxX: 20, minZ: -220, maxZ: -90, color: '#fb923c' },
+  { id: 'railway_central', name: 'Solana Central Railway', subtitle: 'Grand Concourse & Express Trains', minX: -155, maxX: -35, minZ: -285, maxZ: -215, color: '#f59e0b' },
   { id: 'pawn_district', name: 'Bayside Pawn & Arcade', subtitle: 'Fence & Retro Strip', minX: -235, maxX: -90, minZ: 245, maxZ: 340, color: '#f43f5e' },
   { id: 'police_hq', name: 'SBPD Headquarters', subtitle: 'Law Enforcement Precinct', minX: -140, maxX: -50, minZ: 50, maxZ: 135, color: '#3b82f6' },
   { id: 'hospital', name: 'Solana General Hospital', subtitle: 'Trauma & Medical Center', minX: -50, maxX: 60, minZ: 50, maxZ: 145, color: '#f87171' },
+  { id: 'neon_boardwalk', name: 'Neon Boardwalk & Market', subtitle: 'Glowing Pier, Shops, ATMs & Street Life', minX: 132, maxX: 196, minZ: -44, maxZ: 92, color: '#ec4899' },
   { id: 'bistro_row', name: 'Bistro & Marina Row', subtitle: 'Dining & Cafes', minX: 40, maxX: 145, minZ: -20, maxZ: 70, color: '#fb7185' },
   { id: 'gas_station', name: 'Expressway Service Hub', subtitle: 'Fuel & Convenience', minX: -225, maxX: -120, minZ: -10, maxZ: 75, color: '#facc15' },
   { id: 'industrial', name: 'Westside Industrial', subtitle: 'Warehouses & Garages', minX: -250, maxX: -90, minZ: 100, maxZ: 245, color: '#94a3b8' },
   { id: 'port', name: 'Solana Commercial Port', subtitle: 'Docks & Cargo Cranes', minX: 40, maxX: 175, minZ: 155, maxZ: 310, color: '#22d3ee' },
-  { id: 'airport', name: 'Solana Intl. Airport', subtitle: 'Runways & Aviation Charter', minX: -90, maxX: 40, minZ: 155, maxZ: 455, color: '#a78bfa' },
+  { id: 'airport', name: 'Solana Intl. Airport', subtitle: 'Twin Runways, Gates & Hangars', minX: -240, maxX: 145, minZ: 155, maxZ: 505, color: '#a78bfa' },
   { id: 'military_base', name: 'Fort Solana Airbase', subtitle: 'RESTRICTED MILITARY ZONE', minX: -535, maxX: -258, minZ: 140, maxZ: 510, color: '#ef4444' },
   { id: 'pinecrest_forest', name: 'Pinecrest Coastal Forest', subtitle: 'Wilderness, Trails & Hills', minX: -545, maxX: -255, minZ: -520, maxZ: 138, color: '#15803d' },
   { id: 'underground_parking', name: 'Central Sub-Level Garage', subtitle: 'Underground Parking', minX: -85, maxX: -35, minZ: -85, maxZ: -35, color: '#a1a1aa' },
   { id: 'emerald_cay', name: 'Emerald Cay Island', subtitle: 'Offshore Resort & Causeway Bridge', minX: 275, maxX: 520, minZ: -150, maxZ: 240, color: '#10b981' },
   { id: 'north_canyon', name: 'North Canyon Ridge', subtitle: 'High-Speed Mountain Highway & Turbines', minX: -540, maxX: 200, minZ: -740, maxZ: -310, color: '#d97706' },
-  { id: 'highway', name: 'Coastal Expressway', subtitle: 'Ring Highway', minX: -780, maxX: 540, minZ: -780, maxZ: 760, color: '#71717a' },
+  { id: 'avengers_tower', name: 'Avengers Tower & Stark Base', subtitle: 'Hero Armory, Suit Pods & Quinjet Pad', minX: 330, maxX: 465, minZ: -565, maxZ: -415, color: '#38bdf8' },
+  { id: 'titan_arena', name: 'Titan Kaiju Battle Arena', subtitle: 'SpaceGodzilla vs. King Kong Stadium', minX: 550, maxX: 785, minZ: -375, maxZ: -135, color: '#e879f9' },
+  { id: 'burj_plaza', name: 'Burj Khalifa Waterfront', subtitle: '285m Supertall Spire & Reflecting Lake', minX: 120, maxX: 330, minZ: -610, maxZ: -390, color: '#38bdf8' },
+  { id: 'eiffel_park', name: 'Eiffel Tower Champ-de-Mars', subtitle: 'Iconic Iron Lattice Monument & Park', minX: -250, maxX: -30, minZ: -440, maxZ: -255, color: '#fbbf24' },
+  { id: 'munnar_hills', name: 'Munnar Misty Tea Hills, Kerala', subtitle: 'Terraced Emerald Tea Plantations of India', minX: 1490, maxX: 1840, minZ: -380, maxZ: 250, color: '#10b981' },
+  { id: 'kerala_kochi', name: 'Kerala — Fort Kochi & Alleppey', subtitle: 'Backwaters, Houseboats, KSRTC & BJP Emporium', minX: 1030, maxX: 1520, minZ: -390, maxZ: 260, color: '#22c55e' },
+  { id: 'leonida_keys', name: 'Leonida Keys', subtitle: 'Tropical Island Chain, Reefs & Overwater Bridges', minX: 180, maxX: 840, minZ: 1040, maxZ: 1580, color: '#06b6d4' },
+  { id: 'grassrivers', name: 'Grassrivers Wetlands', subtitle: 'Cypress Swamp, Alligators & Airboat Bayou', minX: -560, maxX: 170, minZ: 520, maxZ: 1100, color: '#4d7c0f' },
+  { id: 'port_gellhorn', name: 'Port Gellhorn Docks', subtitle: 'Gritty Smuggling Harbor & Sheru Bhai Yard', minX: -1040, maxX: -550, minZ: 170, maxZ: 560, color: '#f97316' },
+  { id: 'ambrosia', name: 'Ambrosia Heartland', subtitle: 'Farms, Dirt Oval Racetrack & Biker Turf', minX: -1360, maxX: -950, minZ: -580, maxZ: 190, color: '#ca8a04' },
+  { id: 'mount_kalaga', name: 'Mount Kalaga National Park', subtitle: 'Wilderness Peak, Pine Trails, Panthers & River', minX: -1000, maxX: -540, minZ: -1600, maxZ: -1060, color: '#16a34a' },
+  { id: 'midtown_spires', name: 'Midtown Spire Skyline', subtitle: '70+ Sculpted Skyscrapers & Skybridges', minX: -520, maxX: 520, minZ: -1120, maxZ: -380, color: '#38bdf8' },
+  { id: 'harborview_towers', name: 'Harborview Glass Towers', subtitle: 'Curved Coastal High-Rises & Plazas', minX: 340, maxX: 1120, minZ: 240, maxZ: 1020, color: '#14b8a6' },
+  { id: 'westgate_skyline', name: 'Westgate Business Park', subtitle: 'Terraced Towers & Domed Pavilions', minX: -1120, maxX: -560, minZ: -860, maxZ: 760, color: '#818cf8' },
+  { id: 'kong_sanctuary', name: 'Kong Jungle Sanctuary', subtitle: 'Giant Canyon Ridge & Palm Groves', minX: -1820, maxX: -1120, minZ: -1680, maxZ: -860, color: '#22c55e' },
+  { id: 'mach_flats', name: 'Mach 1000 Salt Flats', subtitle: '3.6 km Supersonic Speed Runway', minX: -2060, maxX: -1380, minZ: -1750, maxZ: 1750, color: '#ef4444' },
+  { id: 'drift_arena', name: 'Apex Pro Drift Arena', subtitle: 'Giant Skidpad, Hairpins & Apex Curves', minX: 560, maxX: 1180, minZ: -1040, maxZ: -420, color: '#f59e0b' },
+  { id: 'fjordur_balheimr', name: 'Fjordur — Balheimr Volcano', subtitle: 'Lava Caverns, Basalt Cliffs & Rising Embers', minX: 1850, maxX: 2300, minZ: -1520, maxZ: -640, color: '#f97316' },
+  { id: 'fjordur_vannaland', name: 'Fjordur — Vannaland Peaks', subtitle: 'Snow-Capped Norse Mountains & Alpine Ridges', minX: 1180, maxX: 1880, minZ: -1700, maxZ: -980, color: '#bae6fd' },
+  { id: 'fjordur_sound', name: 'Fjordur — Deep Fjord Sound', subtitle: 'Abyssal Fjord Waters, Waterfalls & Natural Bridges', minX: 1560, maxX: 1880, minZ: -1120, maxZ: -520, color: '#0284c7' },
+  { id: 'fjordur_vardiland', name: 'Fjordur — Vardiland Valleys', subtitle: 'Viking Longhouses, Runestones & Lush Pine Valleys', minX: 1180, maxX: 1680, minZ: -990, maxZ: -440, color: '#22c55e' },
+  { id: 'mach_hypersonic', name: 'Quantum 10,000 KM/H Track', subtitle: '18 km Hypersonic Magnetic Speedway', minX: -2650, maxX: -2110, minZ: -9120, maxZ: 9120, color: '#06b6d4' },
+  { id: 'outer_autobahn', name: 'Grand Ring Autobahn', subtitle: '14km Mega-Metropolis Perimeter Loop', minX: -2150, maxX: 2350, minZ: -2150, maxZ: 2150, color: '#71717a' },
+  { id: 'highway', name: 'Coastal Expressway', subtitle: 'Ring Highway', minX: -2150, maxX: 2350, minZ: -2150, maxZ: 2150, color: '#71717a' },
 ];
 
 export interface DistrictSpawnPreset {
@@ -1828,13 +2686,229 @@ export interface DistrictSpawnPreset {
 
 export const SPAWN_DISTRICTS: DistrictSpawnPreset[] = [
   {
+    id: 'avengers_tower_spawn',
+    name: 'Avengers Tower & Hero Suit Armory',
+    subtitle: 'Suit up as Iron Man, Hulkbuster, Thor, Hulk, Loki, Doom, Spider-Man & more!',
+    x: 395,
+    y: 0.2,
+    z: -428,
+    yaw: Math.PI,
+  },
+  {
+    id: 'titan_arena_spawn',
+    name: 'Titan Kaiju Arena — SpaceGodzilla vs. Kong',
+    subtitle: 'Watch SpaceGodzilla and King Kong clash live in the Colosseum!',
+    x: 665,
+    y: 0.2,
+    z: -165,
+    yaw: Math.PI,
+  },
+  {
+    id: 'railway_central_spawn',
+    name: 'Solana Central Railway Station',
+    subtitle: 'Dual-track high-speed express trains linking Solana Bay & Kochi Kerala',
+    x: -95,
+    y: 0.2,
+    z: -222,
+    yaw: Math.PI,
+  },
+  {
+    id: 'airport_mega_spawn',
+    name: 'Solana Mega International Airport',
+    subtitle: 'Twin runways, glass concourse, ATC tower & fleet of commercial jets',
+    x: -25,
+    y: 0.2,
+    z: 270,
+    yaw: 0,
+  },
+  {
+    id: 'yacht_marina_spawn',
+    name: 'Golden Coast Yacht Marina',
+    subtitle: 'Walk aboard the two-deck luxury yacht and pilot it across open water',
+    x: 214,
+    y: 0.2,
+    z: 65,
+    yaw: -Math.PI / 2,
+  },
+  {
+    id: 'fjordur_vardiland_spawn',
+    name: 'Fjordur — Vardiland Viking Valleys',
+    subtitle: 'Norse longhouses, glowing runestones, waterfalls & roaming ARK dinosaurs',
+    x: 1355,
+    y: 5.5,
+    z: -725,
+    yaw: Math.PI * 0.25,
+  },
+  {
+    id: 'fjordur_vannaland_spawn',
+    name: 'Fjordur — Vannaland Snow Peaks',
+    subtitle: 'Snow-capped peaks, Managarmr, Griffins, basalt cliffs & light snowfall',
+    x: 1470,
+    y: 26.0,
+    z: -1245,
+    yaw: Math.PI * 0.65,
+  },
+  {
+    id: 'fjordur_balheimr_spawn',
+    name: 'Fjordur — Balheimr Lava Caverns',
+    subtitle: 'Volcanic basalt arches, molten magma rivers, Desmodus & apex predators',
+    x: 2030,
+    y: 12.0,
+    z: -990,
+    yaw: -Math.PI * 0.45,
+  },
+  {
+    id: 'leonida_keys_spawn',
+    name: 'Leonida Keys — Overwater Bridges & Reefs',
+    subtitle: 'Tropical island chain, pink flamingos, fishing piers & turquoise bridges',
+    x: 340,
+    y: 1.6,
+    z: 1160,
+    yaw: Math.PI / 2,
+  },
+  {
+    id: 'grassrivers_spawn',
+    name: 'Grassrivers Swamp & Airboat Pier',
+    subtitle: 'Cypress wetlands, roaming alligators, mud physics & Gator Airboat dock',
+    x: -190,
+    y: 0.6,
+    z: 618,
+    yaw: Math.PI,
+  },
+  {
+    id: 'port_gellhorn_spawn',
+    name: 'Port Gellhorn — Sheru Bhai Syndicate Docks',
+    subtitle: 'Gritty shipping yards, gantry cranes & Sheru Armored Gold SUV HQ',
+    x: -740,
+    y: 0.4,
+    z: 340,
+    yaw: Math.PI / 2,
+  },
+  {
+    id: 'ambrosia_spawn',
+    name: 'Ambrosia Heartland & Dirt Racetrack',
+    subtitle: 'Red barns, grain silos, oval dirt circuit & wild boar country',
+    x: -1120,
+    y: 0.4,
+    z: -140,
+    yaw: 0,
+  },
+  {
+    id: 'mount_kalaga_spawn',
+    name: 'Mount Kalaga National Park',
+    subtitle: 'Wilderness pine peak, fire lookout tower, panthers & off-road trails',
+    x: -760,
+    y: 10.0,
+    z: -1180,
+    yaw: Math.PI,
+  },
+  {
+    id: 'mach_10000_spawn',
+    name: 'Quantum 10,000 KM/H Speedway',
+    subtitle: '18 km Hypersonic Magnetic Track & Apex Quantum-X 10000',
+    x: -2380,
+    y: 0,
+    z: -8400,
+    yaw: 0,
+  },
+  {
+    id: 'kerala_bjp_spawn',
+    name: 'Kerala — Kochi Metro & BJP Shop',
+    subtitle: 'Elevated Kochi Metro, BJP Kerala Mega Emporium, Smart Avenue & Port',
+    x: 1278,
+    y: 1.4,
+    z: -60,
+    yaw: Math.PI / 2,
+  },
+  {
+    id: 'kerala_kochi_spawn',
+    name: "Kerala City — Dileeshan's Chaya & Milma",
+    subtitle: "Kochi MG Road, Dileeshan's Chaya, Milma Booth, Auto-Rickshaws & Backwaters",
+    x: 1218,
+    y: 1.4,
+    z: -60,
+    yaw: Math.PI / 2,
+  },
+  {
+    id: 'burj_khalifa_spawn',
+    name: 'Burj Khalifa Grand Plaza',
+    subtitle: 'Soaring 285m supertall glass spire, sky terraces & reflecting lake',
+    x: 220,
+    y: 0,
+    z: -415,
+    yaw: Math.PI,
+  },
+  {
+    id: 'eiffel_tower_spawn',
+    name: 'Eiffel Tower Champ-de-Mars Park',
+    subtitle: 'Iconic 185m iron lattice monument, golden promenade & views of Midtown',
+    x: -140,
+    y: 0,
+    z: -282,
+    yaw: Math.PI,
+  },
+  {
+    id: 'neon_boardwalk_spawn',
+    name: 'Neon Boardwalk & Market Street',
+    subtitle: 'Clean coastal boardwalk strip with enterable shops, ATMs & ocean views',
+    x: 152,
+    y: 0,
+    z: 18,
+    yaw: Math.PI / 2,
+  },
+  {
     id: 'bistro_plaza',
-    name: 'Oceanfront Bistro & Marina',
-    subtitle: 'Coastal boulevard, Activa scooter & starter sports car',
+    name: 'Oceanfront Bistro & Kong Plaza',
+    subtitle: 'Friendly King Kong, Apex Thrust-X 1000, Spider-Man & Downtown',
     x: 64,
     y: 0,
     z: 22,
     yaw: -Math.PI / 2,
+  },
+  {
+    id: 'midtown_spires_spawn',
+    name: 'Midtown Spire Skyline',
+    subtitle: 'Dense Manhattan-style sculpted skyscrapers built for Spider-Man swinging',
+    x: 0,
+    y: 0,
+    z: -620,
+    yaw: Math.PI,
+  },
+  {
+    id: 'harborview_spawn',
+    name: 'Harborview Glass Towers',
+    subtitle: 'Curved cylindrical waterfront high-rises & lively boardwalk crowds',
+    x: 620,
+    y: 0,
+    z: 560,
+    yaw: -Math.PI / 2,
+  },
+  {
+    id: 'westgate_spawn',
+    name: 'Westgate Business Skyline',
+    subtitle: 'Domed convention halls, terraced skyscrapers & West Autobahn',
+    x: -820,
+    y: 0,
+    z: -120,
+    yaw: 0,
+  },
+  {
+    id: 'mach_runway_spawn',
+    name: 'Mach 1000 Speed Runway',
+    subtitle: '3.6 km flat salt-flats runway engineered for 1000 km/h runs',
+    x: -1720,
+    y: 0,
+    z: 1400,
+    yaw: Math.PI,
+  },
+  {
+    id: 'drift_arena_spawn',
+    name: 'Apex Pro Drift Arena',
+    subtitle: 'Massive widebody drift skidpad with clipping zones & sweeping loops',
+    x: 820,
+    y: 0,
+    z: -560,
+    yaw: Math.PI,
   },
   {
     id: 'emerald_cay_spawn',
@@ -1848,7 +2922,7 @@ export const SPAWN_DISTRICTS: DistrictSpawnPreset[] = [
   {
     id: 'north_canyon_spawn',
     name: 'North Canyon Expressway',
-    subtitle: 'Sweeping mountain straightaway & wind ridge overlook',
+    subtitle: 'Sweeping mountain straightaway & Grand Ring Autobahn interchange',
     x: 0,
     y: 0,
     z: -420,
@@ -2097,4 +3171,190 @@ export const MISSIONS_CATALOG: MissionDef[] = [
       { id: 'ex_3', label: 'Visit Golden Dunes Lighthouse Point', targetX: 222, targetY: 2, targetZ: 395, radius: 22, type: 'goto' },
     ],
   },
+  {
+    id: 'sheru_01_gellhorn_dock',
+    title: 'Sheru Syndicate: Port Gellhorn Container Hijack',
+    category: 'heist',
+    giverName: 'Sheru Bhai',
+    description:
+      'Infiltrate the Port Gellhorn shipping cranes, grab Sheru Bhai’s untraceable gold-bar manifest, and slip cleanly into Grassrivers Bayou.',
+    startLocation: { x: -740, z: 340, name: 'Port Gellhorn Syndicate Yard' },
+    reward: 9500,
+    timeLimit: 165,
+    objectives: [
+      { id: 'sh1_1', label: 'Meet Sheru Bhai’s Dock Captain at Port Gellhorn', targetX: -740, targetY: 0, targetZ: 340, radius: 18, type: 'goto' },
+      { id: 'sh1_2', label: 'Secure the sealed shipping container under Gantry Crane 2', targetX: -845, targetY: 0, targetZ: 420, radius: 18, type: 'goto' },
+      { id: 'sh1_3', label: 'Deliver the gold manifest to Grassrivers Airboat Pier', targetX: -190, targetY: 0.5, targetZ: 620, radius: 22, type: 'drive_checkpoint' },
+    ],
+  },
+  {
+    id: 'sheru_02_cartel_gold',
+    title: 'Sheru Syndicate: Ambrosia Cartel Gold Convoy',
+    category: 'heist',
+    giverName: 'Sheru Bhai',
+    description:
+      'Rival smugglers stashed bullion behind the Ambrosia Dirt Oval. Intercept the shipment, race north past Mount Kalaga, and bank it in your Safehouse Vault.',
+    startLocation: { x: -1140, z: -180, name: 'Ambrosia Dirt Racetrack' },
+    reward: 14000,
+    timeLimit: 185,
+    objectives: [
+      { id: 'sh2_1', label: 'Storm the Ambrosia Dirt Racetrack Paddock', targetX: -1140, targetY: 0, targetZ: -180, radius: 24, type: 'goto' },
+      { id: 'sh2_2', label: 'Intercept the rival convoy near Mount Kalaga Trailhead', targetX: -760, targetY: 8, targetZ: -1180, radius: 28, type: 'drive_checkpoint' },
+      { id: 'sh2_3', label: 'Bring the bullion back to Paloma Safehouse Vault', targetX: 214, targetY: 2.2, targetZ: -250, radius: 22, type: 'goto' },
+    ],
+  },
+  {
+    id: 'sheru_03_vice_penthouse',
+    title: 'Sheru Syndicate: Leonida Keys Penthouse Run',
+    category: 'heist',
+    giverName: 'Sheru Bhai',
+    description:
+      'Collect a high-value diamond ledger from the Vice City Boardwalk VIP suite, blast across the Leonida Keys Overwater Bridge, and close the deal at Burj Plaza.',
+    startLocation: { x: 152, z: 18, name: 'Vice City Neon Boardwalk' },
+    reward: 22000,
+    timeLimit: 210,
+    objectives: [
+      { id: 'sh3_1', label: 'Pick up the diamond ledger at Vice City Boardwalk', targetX: 152, targetY: 0, targetZ: 18, radius: 16, type: 'goto' },
+      { id: 'sh3_2', label: 'Cross the Leonida Keys Overwater Causeway', targetX: 520, targetY: 2, targetZ: 1240, radius: 32, type: 'drive_checkpoint' },
+      { id: 'sh3_3', label: 'Deliver the ledger to Sheru Bhai’s Burj Khalifa Plaza VIP Suite', targetX: 220, targetY: 0, targetZ: -415, radius: 24, type: 'goto' },
+    ],
+  },
+  {
+    id: 'campaign_01_avengers_kerala',
+    title: 'Cross-Region: Monsoon Ledger (Avengers → Kerala)',
+    category: 'heist',
+    giverName: 'Tony Stark & Arjun Nair',
+    description:
+      'Report to Stark Armory at Avengers Tower, race across the bridge to Kochi BJP Mega Emporium in Kerala, clear harbor raiders, and deliver the drive to Solana Central Railway.',
+    startLocation: { x: 395, z: -454, name: 'Avengers Tower Plaza' },
+    reward: 24000,
+    timeLimit: 280,
+    objectives: [
+      { id: 'ck_1', label: 'Report to Stark Armory Plaza at Avengers Tower', targetX: 395, targetY: 0.2, targetZ: -454, radius: 18, type: 'goto' },
+      { id: 'ck_2', label: 'Cross into Kerala & reach Kochi BJP Mega Emporium', targetX: 1278, targetY: 1.4, targetZ: -60, radius: 20, type: 'goto' },
+      { id: 'ck_3', label: 'Neutralize 3 Harbor Raiders along Kochi MG Road', targetX: 1245, targetY: 1.4, targetZ: -75, radius: 55, type: 'neutralize', requiredCount: 3 },
+      { id: 'ck_4', label: 'Deliver the ledger to Solana Central Railway Station', targetX: -95, targetY: 0.2, targetZ: -222, radius: 22, type: 'drive_checkpoint' },
+    ],
+  },
+  {
+    id: 'campaign_02_stark_avenger',
+    title: 'Cross-Region: Avengers Perimeter Defense',
+    category: 'story',
+    giverName: 'Avengers Command',
+    description:
+      'Suit up in the Stark Armory, eliminate hostile strike mercenaries around Avengers Tower, inspect the Titan Kaiju Arena console, and rally at Burj Khalifa Plaza.',
+    startLocation: { x: 395, z: -456, name: 'Avengers Tower Armory' },
+    reward: 28000,
+    timeLimit: 240,
+    objectives: [
+      { id: 'av_1', label: 'Mobilize at Avengers Tower Plaza Entrance', targetX: 395, targetY: 0.2, targetZ: -456, radius: 18, type: 'goto' },
+      { id: 'av_2', label: 'Neutralize 3 Strike Mercenaries around Avengers Plaza', targetX: 415, targetY: 0.2, targetZ: -455, radius: 56, type: 'neutralize', requiredCount: 3 },
+      { id: 'av_3', label: 'Inspect the Titan Kaiju Arena Control Console', targetX: 665, targetY: 0.2, targetZ: -165, radius: 22, type: 'goto' },
+      { id: 'av_4', label: 'Regroup at Burj Khalifa Grand Plaza', targetX: 220, targetY: 0.2, targetZ: -415, radius: 22, type: 'goto' },
+    ],
+  },
+  {
+    id: 'campaign_03_fjordur_runes',
+    title: 'Cross-Region: Fjordur Runestone Expedition',
+    category: 'exploration',
+    giverName: 'Valkyrie Scout',
+    description:
+      'Journey from Vardiland Viking Longhouses up to Vannaland Snow Peaks, defeat Balheimr volcanic marauders, and recover the Nordic relic from the lava caverns.',
+    startLocation: { x: 1355, z: -725, name: 'Fjordur — Vardiland' },
+    reward: 32000,
+    objectives: [
+      { id: 'fj_1', label: 'Explore Vardiland Viking Longhouses & Drake Ridge', targetX: 1355, targetY: 5.5, targetZ: -725, radius: 24, type: 'goto' },
+      { id: 'fj_2', label: 'Ascend to the Vannaland Snow Peaks Runestone', targetX: 1470, targetY: 26.0, targetZ: -1245, radius: 28, type: 'drive_checkpoint' },
+      { id: 'fj_3', label: 'Defeat 3 Balheimr Volcanic Marauders', targetX: 2010, targetY: 12.0, targetZ: -985, radius: 58, type: 'neutralize', requiredCount: 3 },
+      { id: 'fj_4', label: 'Recover the Relic in Balheimr Lava Caverns', targetX: 2030, targetY: 12.0, targetZ: -990, radius: 24, type: 'goto' },
+    ],
+  },
+  {
+    id: 'campaign_04_apex_grand_tour',
+    title: 'Cross-Region: Mach-10000 Grand Tour',
+    category: 'race',
+    giverName: 'Rico Alvarez',
+    description:
+      'Unleash the Apex Quantum-X across the 18 km Hypersonic Track, tear through the Apex Pro Drift Arena, and sprint to the Neon Boardwalk Finish Arch.',
+    startLocation: { x: -2380, z: -8400, name: 'Quantum 10,000 KM/H Track' },
+    reward: 45000,
+    timeLimit: 260,
+    objectives: [
+      { id: 'gt_1', label: 'Launch from Quantum 10,000 KM/H Speedway Gate', targetX: -2380, targetY: 0, targetZ: -8400, radius: 36, type: 'drive_checkpoint' },
+      { id: 'gt_2', label: 'Blast through Mid-Track Hypersonic Sensor Gate', targetX: -2380, targetY: 0, targetZ: 0, radius: 48, type: 'drive_checkpoint' },
+      { id: 'gt_3', label: 'Sweep through Apex Pro Drift Arena', targetX: 820, targetY: 0, targetZ: -560, radius: 36, type: 'drive_checkpoint' },
+      { id: 'gt_4', label: 'Cross the Neon Boardwalk Finish Arch', targetX: 152, targetY: 0, targetZ: 18, radius: 26, type: 'drive_checkpoint' },
+    ],
+  },
 ];
+
+export type QuickLaunchPresetId =
+  | 'vice_hustle'
+  | 'avengers_patrol'
+  | 'kerala_hypertrack'
+  | 'fjordur_drake'
+  | 'titan_clash'
+  | 'sheru_drift';
+
+export interface QuickLaunchPreset {
+  id: QuickLaunchPresetId;
+  title: string;
+  region: string;
+  summary: string;
+  accent: string;
+}
+
+export const QUICK_LAUNCH_PRESETS: QuickLaunchPreset[] = [
+  {
+    id: 'vice_hustle',
+    title: 'Vice City Street Hustle',
+    region: 'Neon Boardwalk',
+    summary: 'Solaris GT parked curb-side · Chapter 1 active',
+    accent: 'border-amber-400/50 text-amber-300',
+  },
+  {
+    id: 'avengers_patrol',
+    title: 'Avengers Tower Air Patrol',
+    region: 'Stark Armory',
+    summary: 'Iron Man Mk 85 equipped · Perimeter Defense mission',
+    accent: 'border-sky-400/50 text-sky-300',
+  },
+  {
+    id: 'kerala_hypertrack',
+    title: 'Kerala BJP & Quantum-X',
+    region: 'Kochi MG Road',
+    summary: 'Apex Quantum-X 10000 ready · Monsoon Ledger job',
+    accent: 'border-emerald-400/50 text-emerald-300',
+  },
+  {
+    id: 'fjordur_drake',
+    title: 'Fjordur Rock Drake Expedition',
+    region: 'Vardiland',
+    summary: 'Rock Drake summoned · Runestone Expedition active',
+    accent: 'border-cyan-400/50 text-cyan-300',
+  },
+  {
+    id: 'titan_clash',
+    title: 'SpaceGodzilla vs King Kong',
+    region: 'Titan Kaiju Arena',
+    summary: 'Live heavyweight arena match ringside',
+    accent: 'border-rose-400/50 text-rose-300',
+  },
+  {
+    id: 'sheru_drift',
+    title: 'Sheru Bhai Pro Drift',
+    region: 'Apex Drift Arena',
+    summary: 'Sheru Bhai + Bodyguards + Drift Skyline + Rolls VIP',
+    accent: 'border-fuchsia-400/50 text-fuchsia-300',
+  },
+];
+
+export interface SaveSlotSummary {
+  slot: 1 | 2 | 3;
+  exists: boolean;
+  savedAt?: string;
+  wallet?: number;
+  bankBalance?: number;
+  outfitId?: string;
+}
+

@@ -2,14 +2,18 @@ import {
   AlertTriangle,
   Briefcase,
   Camera,
-  ChevronDown,
-  ChevronUp,
+  Flame,
+  Fuel,
   Map as MapIcon,
+  Maximize2,
   Pause,
   Plane,
-  Radio,
+  Shield,
   Smartphone,
-  Smile,
+  Star,
+  Trophy,
+  UserRound,
+  Volume2,
   Zap,
 } from 'lucide-react';
 import { EMOTE_CATALOG, EmoteId, HUDSnapshot } from '../game/types';
@@ -32,214 +36,405 @@ interface GameHUDProps {
   onOpenPause: () => void;
   onInteract: () => void;
   onSecondaryAction: () => void;
+  onCallKong: () => void;
+  onSwitchProtagonist: () => void;
+  onToggleFocus: () => void;
+  onToggleDoors: () => void;
+  onToggleShoulder: () => void;
+  onToggleChauffeur: () => void;
+  onToggleFullscreen?: () => void;
+  onOpenScoreboard?: () => void;
 }
 
-const CARDINAL_TICKS: { deg: number; label: string; major?: boolean }[] = [
-  { deg: 0, label: 'N', major: true },
-  { deg: 45, label: 'NE' },
-  { deg: 90, label: 'E', major: true },
-  { deg: 135, label: 'SE' },
-  { deg: 180, label: 'S', major: true },
-  { deg: 225, label: 'SW' },
-  { deg: 270, label: 'W', major: true },
-  { deg: 315, label: 'NW' },
-];
-
-function computeHeadingDegrees(cameraYaw: number): number {
-  // In Three.js looking along -Z when yaw=0 => North = 0 deg
-  const deg = ((-cameraYaw * 180) / Math.PI) % 360;
-  return (deg + 360) % 360;
-}
-
+/**
+ * Ultra-Clean Classic GTA VI HUD:
+ * - Bottom-left: Auto-rotating radar + integrated Health/Overheal/Stamina bars & GTA district label
+ * - Top-right: Iconic GTA Cash/Bank readout, 6-star Wanted level, equipped Weapon/Ammo & active Waypoint/Mission
+ * - Bottom-right (only when driving/flying): Crisp GTA speedometer & fuel/hull bars
+ * - Bottom-center: Strictly contextual [E] prompt (only when near an interactable) & Emotes (only when [G] toggled)
+ * All extra menus/controls live inside the enhanced foldable iPhone Duo [Tab] and Pause Menu [Esc].
+ */
 export function GameHUD({
   hud,
-  zenMode,
   emoteBarOpen,
   phoneOpen,
   touchControlsEnabled,
-  onToggleZen,
-  onToggleEmotes,
   onTogglePhone,
   onTriggerEmote,
-  onCycleRadio,
   onCycleCamera,
   onOpenMap,
   onOpenInventory,
   onOpenPause,
   onInteract,
   onSecondaryAction,
+  onCallKong,
+  onSwitchProtagonist,
+  onToggleFullscreen,
+  onOpenScoreboard,
 }: GameHUDProps) {
   const healthPct = Math.max(0, Math.min(100, Math.round((hud.health / Math.max(1, hud.maxHealth)) * 100)));
+  const overhealPct = Math.max(0, Math.min(100, Math.round((hud.overheal / Math.max(1, hud.maxOverheal)) * 100)));
   const staminaPct = Math.max(0, Math.min(100, Math.round((hud.stamina / Math.max(1, hud.maxStamina)) * 100)));
-  const hungerPct = Math.max(0, Math.min(100, Math.round((hud.hunger / Math.max(1, hud.maxHunger)) * 100)));
 
-  const cameraLabel =
-    hud.cameraMode === 'fpv'
-      ? 'FPV'
-      : hud.cameraMode === 'chase'
-      ? 'Chase'
-      : hud.cameraMode === 'hood'
-      ? 'Hood'
-      : 'Cinema';
+  const isHyperMachSpeed = hud.vehicleSpeedKmh >= 1500;
+  const isMachSpeed = hud.vehicleSpeedKmh >= 550;
+  const isHighSpeed = hud.vehicleSpeedKmh >= 240;
 
-  const headingDeg = Math.round(computeHeadingDegrees(hud.cameraYaw));
-
-  // Strictly ONE priority status element in top-center
-  const topPriorityBanner = hud.heistState?.active ? (
-    <div className="w-56 sm:w-72 rounded-md border border-amber-500/70 bg-zinc-950/88 px-3 py-1.5 shadow-lg backdrop-blur-md">
-      <div className="flex items-center justify-between text-[11px] font-display font-bold text-amber-300">
+  // Single unobtrusive top-center banner ONLY during active dramatic events
+  const eventBanner = hud.heistState?.active ? (
+    <div className="w-60 sm:w-72 border border-amber-500/70 bg-zinc-950/92 px-3 py-1.5 shadow-xl">
+      <div className="flex items-center justify-between font-gta text-base text-amber-300 leading-none">
         <span className="truncate">{hud.heistState.shopName}</span>
-        <span className="font-mono-tabular ml-2 shrink-0">
+        <span className="font-mono-tabular text-xs ml-2 shrink-0">
           {hud.heistState.progress}% · {hud.heistState.timeLeft}s
         </span>
       </div>
-      <div className="mt-1 h-1 w-full rounded-full bg-zinc-800 overflow-hidden">
-        <div
-          className="h-full bg-amber-400 transition-all duration-100"
-          style={{ width: `${hud.heistState.progress}%` }}
-        />
+      <div className="mt-1.5 h-1.5 w-full bg-zinc-800 overflow-hidden">
+        <div className="h-full bg-amber-400" style={{ width: `${hud.heistState.progress}%` }} />
       </div>
     </div>
-  ) : hud.inMilitaryZone ? (
-    <div className="rounded-md border border-red-500/70 bg-red-950/90 px-3 py-1 text-[10px] sm:text-[11px] font-display font-bold tracking-wide text-red-200 shadow-lg flex items-center gap-1.5">
-      <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0" />
-      <span>FORT SOLANA RESTRICTED</span>
-    </div>
   ) : hud.driftCombo.active ? (
-    <div className="rounded-md border border-amber-400/60 bg-zinc-950/85 px-3 py-1 text-xs font-display font-bold tracking-wider text-amber-300 shadow-lg font-mono-tabular">
-      DRIFT x{hud.driftCombo.multiplier} · {hud.driftCombo.points.toLocaleString()}
+    <div className="min-w-[230px] border border-amber-400/80 bg-zinc-950/92 px-3.5 py-1.5 shadow-xl">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5">
+          <Flame className="w-4 h-4 text-amber-400 shrink-0" />
+          <span className="font-gta text-lg tracking-wider text-amber-300 leading-none">
+            {hud.driftCombo.rank || 'PRO DRIFT'}
+          </span>
+        </div>
+        <span className="font-mono-tabular text-xs font-bold text-white">
+          x{hud.driftCombo.multiplier} · {hud.driftCombo.points.toLocaleString()}
+        </span>
+      </div>
+      <div className="mt-1 flex items-center gap-2 text-[10px] font-mono-tabular text-zinc-300">
+        <span className="text-amber-300">{hud.driftCombo.angleDeg}°</span>
+        <div className="flex-1 h-1 bg-zinc-800 overflow-hidden">
+          <div
+            className={`h-full ${hud.driftCombo.boostCharge >= 85 ? 'bg-cyan-400' : 'bg-amber-400'}`}
+            style={{ width: `${Math.min(100, hud.driftCombo.boostCharge)}%` }}
+          />
+        </div>
+        <span className="text-cyan-300">{hud.driftCombo.boostCharge}%</span>
+      </div>
+    </div>
+  ) : hud.ridingDino && hud.dinoHud ? (
+    (() => {
+      const dino = hud.dinoHud;
+      const dHealthPct = Math.max(0, Math.min(100, Math.round((dino.health / Math.max(1, dino.maxHealth)) * 100)));
+      const dStamPct = Math.max(0, Math.min(100, Math.round((dino.stamina / Math.max(1, dino.maxStamina)) * 100)));
+      const modeTone =
+        dino.stalling
+          ? 'bg-rose-500 text-white'
+          : dino.mode === 'DASHING' || dino.mode === 'DIVING'
+          ? 'bg-fuchsia-500 text-white'
+          : dino.mode === 'FLYING' || dino.mode === 'GLIDING'
+          ? 'bg-cyan-400 text-zinc-950'
+          : dino.mode === 'SWIMMING'
+          ? 'bg-sky-400 text-zinc-950'
+          : dino.mode === 'CLIMBING'
+          ? 'bg-emerald-400 text-zinc-950'
+          : 'bg-amber-400 text-zinc-950';
+      const showVertical =
+        dino.mode === 'FLYING' || dino.mode === 'DIVING' || dino.mode === 'GLIDING' || dino.mode === 'SWIMMING';
+      return (
+        <div className="min-w-[260px] sm:min-w-[360px] border border-cyan-400/75 bg-zinc-950/92 px-3 py-2 shadow-xl">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="font-gta text-base sm:text-lg tracking-wider text-amber-300 leading-none truncate">
+                {dino.name.toUpperCase()}
+              </span>
+              <span className={`px-1.5 py-0.5 font-gta text-xs tracking-wider leading-none shrink-0 ${modeTone}`}>
+                {dino.stalling ? 'STALL' : dino.mode}
+              </span>
+              {dino.cloaked && (
+                <span className="px-1.5 py-0.5 font-gta text-[10px] tracking-wider leading-none bg-indigo-500 text-white shrink-0">
+                  CLOAKED
+                </span>
+              )}
+              {dino.nightVision && (
+                <span className="px-1.5 py-0.5 font-gta text-[10px] tracking-wider leading-none bg-emerald-400 text-zinc-950 shrink-0">
+                  NV
+                </span>
+              )}
+              {dino.hostileCount > 0 && (
+                <span className="px-1.5 py-0.5 font-gta text-[10px] tracking-wider leading-none bg-red-600 text-white shrink-0">
+                  HOSTILE ×{dino.hostileCount}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 font-mono-tabular text-xs font-bold text-white shrink-0">
+              <span>{dino.speedKmh} KM/H</span>
+              {showVertical && (
+                <span className="text-sky-300">
+                  {dino.isUnderwater ? `-${Math.abs(dino.altitudeOrDepth)}M` : `${dino.altitudeOrDepth}M`}
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-1.5 grid grid-cols-2 gap-2">
+            <div className="flex items-center gap-1.5">
+              <span className="font-gta text-[10px] tracking-wider text-emerald-300 leading-none">HP</span>
+              <div className="flex-1 h-2 bg-zinc-900 border border-zinc-800 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-100 ${dHealthPct < 30 ? 'bg-red-500' : 'bg-emerald-500'}`}
+                  style={{ width: `${dHealthPct}%` }}
+                />
+              </div>
+              <span className="font-mono-tabular text-[10px] text-zinc-300 w-9 text-right">
+                {Math.round(dino.health)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-gta text-[10px] tracking-wider text-cyan-300 leading-none">STAM</span>
+              <div className="flex-1 h-2 bg-zinc-900 border border-zinc-800 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-100 ${dStamPct < 22 ? 'bg-rose-500' : 'bg-cyan-400'}`}
+                  style={{ width: `${dStamPct}%` }}
+                />
+              </div>
+              <span className="font-mono-tabular text-[10px] text-zinc-300 w-8 text-right">
+                {dStamPct}%
+              </span>
+            </div>
+          </div>
+
+          {!touchControlsEnabled && (
+            <div className="hidden sm:flex mt-1.5 flex-wrap items-center justify-center gap-1.5">
+              {dino.abilities.map((ab) => (
+                <div
+                  key={`${ab.key}-${ab.label}`}
+                  className={`px-1.5 py-0.5 border text-[10px] font-gta-sub tracking-wider uppercase leading-none flex items-center gap-1 ${
+                    ab.active
+                      ? 'border-cyan-300 bg-cyan-400 text-zinc-950 font-bold'
+                      : ab.cooldown > 0
+                      ? 'border-zinc-700 bg-zinc-900/90 text-zinc-400'
+                      : 'border-zinc-700 bg-zinc-900/90 text-zinc-200'
+                  }`}
+                >
+                  <span className={ab.active ? 'text-zinc-950' : 'text-amber-300'}>[{ab.key}]</span>
+                  <span>{ab.label}</span>
+                  {ab.cooldown > 0 && (
+                    <span className="font-mono-tabular text-rose-400">{ab.cooldown.toFixed(1)}s</span>
+                  )}
+                </div>
+              ))}
+              <div className="px-1.5 py-0.5 border border-zinc-800 bg-zinc-900/80 text-[10px] font-gta-sub tracking-wider uppercase leading-none text-zinc-400">
+                <span className="text-rose-400">[F]</span> DISMOUNT
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    })()
+  ) : hud.ridingDrake ? (
+    (() => {
+      const drakeState = hud.drakeState ?? 'GROUND';
+      const drakeStam = hud.drakeStamina ?? 100;
+      const drakeMaxStam = Math.max(1, hud.drakeMaxStamina ?? 100);
+      const drakeStamPct = Math.max(0, Math.min(100, Math.round((drakeStam / drakeMaxStam) * 100)));
+      const stateTone =
+        drakeState === 'DASHING'
+          ? 'bg-fuchsia-500 text-white'
+          : drakeState === 'GLIDING'
+          ? hud.drakeStalling
+            ? 'bg-rose-500 text-white'
+            : 'bg-cyan-400 text-zinc-950'
+          : drakeState === 'CLIMBING'
+          ? 'bg-emerald-400 text-zinc-950'
+          : 'bg-zinc-700 text-zinc-100';
+      return (
+        <div className="min-w-[240px] sm:min-w-[310px] border border-cyan-400/80 bg-zinc-950/92 px-3 py-1.5 shadow-xl">
+          <div className="flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2">
+              <span className="font-gta text-base tracking-wider text-cyan-300 leading-none">
+                ROCK DRAKE
+              </span>
+              <span className={`px-1.5 py-0.5 font-gta text-xs tracking-wider leading-none ${stateTone}`}>
+                {hud.drakeStalling ? 'STALL' : drakeState}
+              </span>
+            </div>
+            <span className="font-mono-tabular text-xs font-bold text-white">
+              {hud.drakeSpeedKmh ?? 0} KM/H
+            </span>
+          </div>
+          <div className="mt-1.5 flex items-center gap-2">
+            <span className="font-gta text-[11px] tracking-wider text-cyan-200 leading-none">STAM</span>
+            <div className="flex-1 h-2 bg-zinc-900 border border-zinc-800 overflow-hidden">
+              <div
+                className={`h-full transition-all duration-100 ${
+                  drakeStamPct < 22 ? 'bg-rose-500' : 'bg-cyan-400'
+                }`}
+                style={{ width: `${drakeStamPct}%` }}
+              />
+            </div>
+            <span className="font-mono-tabular text-[10px] text-zinc-300 w-9 text-right">
+              {drakeStam}%
+            </span>
+          </div>
+          {!touchControlsEnabled && (
+            <div className="hidden sm:block mt-1 text-[10px] font-gta-sub tracking-wider text-zinc-400 uppercase text-center">
+              [SPACE] GLIDE · [RMB] CLIMB/DETACH · [LMB] TARGET DASH · [E] DISMOUNT
+            </div>
+          )}
+        </div>
+      );
+    })()
+  ) : hud.ridingGodzilla ? (
+    <div className="border border-fuchsia-400/80 bg-zinc-950/92 px-3.5 py-1.5 font-gta text-base tracking-wider text-fuchsia-200 shadow-[0_0_24px_rgba(217,70,239,0.28)] flex items-center gap-2">
+      <Zap className="w-4 h-4 text-fuchsia-400 shrink-0" />
+      <span>
+        SPACEGODZILLA · {hud.godzillaSpeedKmh ?? 0} KM/H · CORONA {hud.godzillaAtomicCharge ?? 100}% · [LMB] CORONA BEAM · [RMB/Q] GRAVITY PULSE · [SPACE] LEAP · [F] DISMOUNT
+      </span>
+    </div>
+  ) : hud.ridingKong ? (
+    <div className="border border-amber-400/75 bg-zinc-950/92 px-3.5 py-1.5 font-gta text-base tracking-wider text-amber-300 shadow-lg flex items-center gap-2">
+      <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+      <span>RIDING KING KONG · {hud.kongSpeedKmh} KM/H · [SPACE] LEAP · [CLICK] SMASH · [F] DISMOUNT</span>
+    </div>
+  ) : hud.inMilitaryZone ? (
+    <div className="border border-red-500/80 bg-red-950/92 px-3.5 py-1 font-gta text-base tracking-wider text-red-200 shadow-lg flex items-center gap-1.5">
+      <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+      <span>RESTRICTED MILITARY ZONE</span>
     </div>
   ) : hud.stuntBanner ? (
-    <div className="rounded-md border border-emerald-400/60 bg-zinc-950/85 px-3 py-1 text-xs font-display font-bold tracking-wide text-emerald-300 shadow-lg">
+    <div className="border border-emerald-400/65 bg-zinc-950/92 px-3.5 py-1 font-gta text-lg tracking-wider text-emerald-300 shadow-lg">
       {hud.stuntBanner}
     </div>
   ) : null;
 
-  const compassBar = (
-    <div className="relative w-52 sm:w-64 h-6 rounded-md border border-white/10 bg-zinc-950/70 backdrop-blur-md overflow-hidden shadow-md">
-      {/* Center Heading Marker */}
-      <div className="absolute left-1/2 top-0 bottom-0 w-px bg-amber-400/80 -translate-x-1/2 z-10" />
-      <div className="relative w-full h-full flex items-center justify-center">
-        {CARDINAL_TICKS.map((t) => {
-          let delta = t.deg - headingDeg;
-          if (delta > 180) delta -= 360;
-          if (delta < -180) delta += 360;
-          if (Math.abs(delta) > 75) return null;
-          const pct = 50 + (delta / 75) * 48;
-          return (
-            <span
-              key={t.label}
-              className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 font-mono-tabular select-none ${
-                t.major ? 'text-[10px] font-bold text-white' : 'text-[9px] text-zinc-400'
-              }`}
-              style={{ left: `${pct}%` }}
-            >
-              {t.label}
-            </span>
-          );
-        })}
-      </div>
-      <div className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[9px] font-mono-tabular text-zinc-400 bg-zinc-950/85 px-1 rounded">
-        {String(headingDeg).padStart(3, '0')}°
-      </div>
-    </div>
-  );
-
   const radarCard = (compact: boolean) => (
     <div
-      className={`pointer-events-auto rounded-lg border border-white/12 bg-zinc-950/82 backdrop-blur-md p-1.5 shadow-xl ${
-        compact ? 'w-[136px]' : 'w-[196px]'
+      className={`pointer-events-auto border-2 border-zinc-900 bg-zinc-950/92 p-1 shadow-[0_8px_28px_rgba(0,0,0,0.85)] ${
+        compact ? 'w-[112px] sm:w-[138px]' : 'w-[208px]'
       }`}
     >
       <Minimap hud={hud} onOpenFullMap={onOpenMap} compact={compact} />
 
-      {/* Integrated Slim 3-Segment Vital Bars (Health | Stamina | Hunger) */}
-      <div className="mt-1.5 grid grid-cols-12 gap-1">
-        <div className="col-span-6 h-1.5 rounded-sm bg-zinc-800/90 overflow-hidden" title={`Health ${healthPct}%`}>
+      {/* Classic GTA Health / Overheal / Stamina / Focus Split Bar */}
+      <div className="mt-1 grid grid-cols-12 gap-1">
+        <div
+          className="col-span-6 relative h-2 bg-zinc-900 overflow-hidden"
+          title={`Health ${Math.round(hud.health)}/${Math.round(hud.maxHealth)}`}
+        >
           <div
             className={`h-full transition-all duration-150 ${healthPct < 30 ? 'bg-red-500' : 'bg-emerald-500'}`}
             style={{ width: `${healthPct}%` }}
           />
+          {overhealPct > 0 && (
+            <div
+              className="absolute inset-y-0 left-0 bg-amber-300/90 transition-all duration-150"
+              style={{ width: `${overhealPct}%` }}
+            />
+          )}
         </div>
-        <div className="col-span-3 h-1.5 rounded-sm bg-zinc-800/90 overflow-hidden" title={`Stamina ${staminaPct}%`}>
+        <div className="col-span-3 h-2 bg-zinc-900 overflow-hidden" title={`Stamina ${staminaPct}%`}>
           <div className="h-full bg-sky-400 transition-all duration-150" style={{ width: `${staminaPct}%` }} />
         </div>
-        <div className="col-span-3 h-1.5 rounded-sm bg-zinc-800/90 overflow-hidden" title={`Hunger ${hungerPct}%`}>
-          <div className="h-full bg-amber-400 transition-all duration-150" style={{ width: `${hungerPct}%` }} />
+        <div className="col-span-3 h-2 bg-zinc-900 overflow-hidden" title={`Focus ${hud.focusMeter}% [Z]`}>
+          <div
+            className={`h-full transition-all duration-100 ${hud.focusActive ? 'bg-cyan-300' : 'bg-amber-400'}`}
+            style={{ width: `${hud.focusMeter}%` }}
+          />
         </div>
       </div>
 
-      {/* Quiet District & Clock Footer */}
-      <div className="mt-1 px-0.5 flex items-center justify-between text-[9px] sm:text-[10px] text-zinc-400 font-mono-tabular">
-        <span className="truncate font-sans text-zinc-200 font-medium">{hud.districtName}</span>
-        <span className="shrink-0 ml-1">{hud.timeFormatted}</span>
+      {/* GTA District & Clock */}
+      <div className="mt-1 px-0.5 flex items-baseline justify-between leading-none">
+        <span className="font-gta text-sm tracking-wider text-white truncate">{hud.districtName}</span>
+        <span className="font-mono-tabular text-[10px] text-zinc-400 ml-1 shrink-0">{hud.timeFormatted}</span>
       </div>
     </div>
   );
 
-  const vehicleTelemetry = hud.inVehicle ? (
+  const vehicleSpeedometer = hud.inVehicle ? (
     hud.isAircraft ? (
-      <div
-        className={`rounded-lg border border-white/15 bg-zinc-950/82 backdrop-blur-md shadow-lg ${
-          touchControlsEnabled ? 'px-2.5 py-1.5 w-[144px]' : 'w-full p-2.5 space-y-1.5'
-        }`}
-      >
-        <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-sky-400 font-display font-semibold">
+      <div className="border border-white/15 bg-zinc-950/90 px-3 py-2 shadow-xl min-w-[168px]">
+        <div className="flex items-center justify-between font-gta text-sm tracking-wider text-sky-300">
           <span className="flex items-center gap-1 truncate">
-            <Plane className="w-3 h-3 shrink-0" />
+            <Plane className="w-3.5 h-3.5 shrink-0" />
             <span className="truncate">{hud.vehicleName}</span>
           </span>
-          <span className="font-mono-tabular ml-1 shrink-0">{hud.gearDown ? 'DN' : 'UP'}</span>
+          <span className="font-mono-tabular text-[10px] text-zinc-300 ml-2">
+            GEAR {hud.gearDown ? 'DN' : 'UP'} [L]
+          </span>
         </div>
-        <div className="flex items-baseline justify-between font-mono-tabular mt-0.5">
+        <div className="mt-1 flex items-baseline justify-between">
           <div>
-            <span className="text-base sm:text-xl font-bold text-amber-400">{hud.airspeedKnots}</span>
-            <span className="text-[9px] text-zinc-400 ml-0.5">KT</span>
+            <span className="font-gta text-3xl text-amber-300 gta-outline leading-none">{hud.airspeedKnots}</span>
+            <span className="font-gta text-xs text-zinc-400 ml-1">KT</span>
           </div>
           <div>
-            <span className="text-sm sm:text-base font-semibold text-sky-300">{hud.altitudeMeters}</span>
-            <span className="text-[9px] text-zinc-400 ml-0.5">M</span>
+            <span className="font-gta text-2xl text-sky-300 leading-none">{hud.altitudeMeters}</span>
+            <span className="font-gta text-xs text-zinc-400 ml-1">M</span>
           </div>
-        </div>
-        <div className="mt-1 h-1 w-full rounded-full bg-zinc-800 overflow-hidden">
-          <div
-            className={`h-full ${hud.vehicleHealth < hud.vehicleMaxHealth * 0.4 ? 'bg-red-500' : 'bg-sky-400'}`}
-            style={{ width: `${Math.round((hud.vehicleHealth / Math.max(1, hud.vehicleMaxHealth)) * 100)}%` }}
-          />
         </div>
       </div>
     ) : (
       <div
-        className={`rounded-lg border border-white/12 bg-zinc-950/82 backdrop-blur-md shadow-lg ${
-          touchControlsEnabled ? 'px-2.5 py-1.5 w-[144px]' : 'w-full p-2.5 space-y-1.5'
+        className={`border px-3 py-2 shadow-xl min-w-[178px] bg-zinc-950/90 ${
+          isHyperMachSpeed
+            ? 'border-cyan-300 shadow-[0_0_22px_rgba(34,211,238,0.45)] ring-1 ring-fuchsia-400/50'
+            : isMachSpeed
+            ? 'border-cyan-400/80'
+            : isHighSpeed
+            ? 'border-amber-400/65'
+            : 'border-white/15'
         }`}
       >
-        <div className="flex items-baseline justify-between font-mono-tabular">
-          <span className="font-display text-lg sm:text-2xl font-bold text-white leading-none">
-            {hud.vehicleSpeedKmh}
-          </span>
-          <span className="text-[10px] text-zinc-400">KM/H · {hud.vehicleGear}</span>
-        </div>
-        <div className="flex items-center justify-between text-[10px] text-zinc-300 mt-0.5">
-          <span className="truncate">{hud.vehicleName}</span>
-          {hud.vehicleHasNitro && (
-            <span className="text-sky-400 font-mono-tabular flex items-center gap-0.5 shrink-0 ml-1">
-              <Zap className="w-3 h-3" /> {hud.vehicleNitro}%
+        <div className="flex items-baseline justify-between gap-2">
+          <div className="flex items-baseline gap-1">
+            <span
+              className={`font-gta text-4xl leading-none gta-outline ${
+                isHyperMachSpeed
+                  ? 'text-cyan-200'
+                  : isMachSpeed
+                  ? 'text-cyan-300'
+                  : isHighSpeed
+                  ? 'text-amber-300'
+                  : 'text-white'
+              }`}
+            >
+              {hud.vehicleSpeedKmh}
             </span>
-          )}
-        </div>
-        <div className="mt-1 h-1 w-full rounded-full bg-zinc-800 overflow-hidden">
-          <div
-            className={`h-full ${hud.vehicleHealth < hud.vehicleMaxHealth * 0.4 ? 'bg-red-500' : 'bg-amber-400'}`}
-            style={{ width: `${Math.round((hud.vehicleHealth / Math.max(1, hud.vehicleMaxHealth)) * 100)}%` }}
-          />
-        </div>
-        {!touchControlsEnabled && (
-          <div className="text-[9px] text-zinc-400 flex items-center justify-between pt-0.5">
-            <span>[E] Exit Vehicle</span>
-            <span>[P] View</span>
+            <span className="font-gta text-xs text-zinc-400">KM/H</span>
+            {isHyperMachSpeed && (
+              <span className="ml-1 font-mono-tabular text-[10px] font-bold text-fuchsia-300">
+                MACH {(hud.vehicleSpeedKmh / 1235).toFixed(1)}
+              </span>
+            )}
           </div>
-        )}
+          <span className="font-gta text-base text-amber-300 leading-none">{hud.vehicleGear}</span>
+        </div>
+
+        <div className="flex items-center justify-between text-[11px] font-gta-sub uppercase tracking-wider text-zinc-300 mt-0.5">
+          <span className="truncate max-w-[130px]">{hud.vehicleName}</span>
+          {hud.chauffeurActive && <span className="text-amber-300 font-bold ml-1">AUTOPILOT</span>}
+        </div>
+
+        <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+          <div className="h-1.5 bg-zinc-800 overflow-hidden" title="Vehicle Body">
+            <div
+              className={`h-full ${hud.vehicleHealth < hud.vehicleMaxHealth * 0.4 ? 'bg-red-500' : 'bg-amber-400'}`}
+              style={{ width: `${Math.round((hud.vehicleHealth / Math.max(1, hud.vehicleMaxHealth)) * 100)}%` }}
+            />
+          </div>
+          <div className="h-1.5 bg-zinc-800 overflow-hidden flex items-center" title={hud.vehicleIsEV ? 'EV Charge' : 'Fuel'}>
+            <div
+              className={`h-full ${
+                hud.vehicleFuel < 20 ? 'bg-rose-500' : hud.vehicleIsEV ? 'bg-cyan-400' : 'bg-emerald-400'
+              }`}
+              style={{ width: `${Math.max(0, Math.min(100, hud.vehicleFuel))}%` }}
+            />
+          </div>
+        </div>
+        <div className="mt-1 flex items-center justify-between text-[9px] font-mono-tabular text-zinc-400">
+          <span className="flex items-center gap-0.5">
+            <Fuel className="w-2.5 h-2.5 text-amber-300" />
+            {hud.vehicleFuel}%
+          </span>
+          <span>{hud.radioStationName}</span>
+        </div>
       </div>
     )
   ) : null;
@@ -247,96 +442,47 @@ export function GameHUD({
   return (
     <div
       className={`pointer-events-none fixed inset-0 z-10 flex flex-col justify-between ${
-        touchControlsEnabled ? 'p-2.5 sm:p-3' : 'p-4'
+        touchControlsEnabled ? 'p-2' : 'p-4 sm:p-5'
       }`}
-      style={{ paddingTop: 'max(0.65rem, env(safe-area-inset-top))' }}
+      style={{
+        paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
+        paddingLeft: 'max(0.5rem, env(safe-area-inset-left))',
+        paddingRight: 'max(0.5rem, env(safe-area-inset-right))',
+      }}
     >
-      {/* TOP ROW */}
-      <div className="flex items-start justify-between gap-2 sm:gap-4">
-        {/* Top-Left: Compact Radar (Touch Mode) OR Single Brief Toast (Desktop Mode) */}
-        {touchControlsEnabled ? (
-          <div className="flex flex-col items-start gap-1.5 shrink-0">{radarCard(true)}</div>
-        ) : (
-          <div className="w-72 min-h-[28px]">
-            {hud.notification && (
-              <div
-                className={`rounded-lg border px-3 py-1.5 text-xs font-medium shadow-md leading-snug backdrop-blur-md ${
-                  hud.notification.tone === 'success'
-                    ? 'border-emerald-500/45 bg-zinc-950/85 text-emerald-300'
-                    : hud.notification.tone === 'warning'
-                    ? 'border-amber-500/45 bg-zinc-950/85 text-amber-300'
-                    : 'border-white/12 bg-zinc-950/80 text-zinc-100'
-                }`}
-              >
-                {hud.notification.text}
-              </div>
-            )}
-          </div>
-        )}
+      {/* DESMODUS NIGHT VISION & DEEP FJORD UNDERWATER ATMOSPHERE OVERLAYS */}
+      {hud.ridingDino && hud.dinoHud?.nightVision && (
+        <div
+          className="pointer-events-none fixed inset-0 -z-10"
+          style={{
+            background:
+              'radial-gradient(circle at center, rgba(16, 185, 129, 0.08) 38%, rgba(6, 78, 59, 0.34) 100%)',
+          }}
+        />
+      )}
+      {hud.ridingDino && hud.dinoHud?.isUnderwater && (
+        <div
+          className="pointer-events-none fixed inset-0 -z-10"
+          style={{
+            background:
+              'radial-gradient(circle at center, rgba(14, 116, 144, 0.14) 35%, rgba(8, 47, 73, 0.44) 100%)',
+          }}
+        />
+      )}
+      {/* TOP ROW — ULTRA-CLEAN GTA LAYOUT */}
+      <div className="flex items-start justify-between gap-2 sm:gap-3">
+        {/* Top-Left: Only Mobile Radar OR Clean Transient Notification Toast */}
+        <div className="flex flex-col items-start gap-1.5 max-w-[160px] sm:max-w-[290px]">
+          {touchControlsEnabled && radarCard(true)}
 
-        {/* Top-Center: Cardinal Compass + Quick Action Strip (Touch) + Single Priority Banner */}
-        <div className="flex flex-col items-center gap-1.5 min-w-0 flex-1">
-          {!touchControlsEnabled && !hud.insideInterior && compassBar}
-
-          {touchControlsEnabled && (
-            <div className="pointer-events-auto flex items-center gap-1 rounded-xl border border-white/12 bg-zinc-950/82 p-1 shadow-lg backdrop-blur-md">
-              <button
-                type="button"
-                onClick={onTogglePhone}
-                aria-label="Open iPhone Duo"
-                className={`min-w-[40px] min-h-[38px] px-2 rounded-lg flex items-center justify-center ${
-                  phoneOpen
-                    ? 'bg-amber-500 text-zinc-950'
-                    : 'bg-zinc-900/90 active:bg-zinc-800 text-zinc-100'
-                }`}
-              >
-                <Smartphone className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={onCycleCamera}
-                aria-label="Switch Camera"
-                className="min-w-[40px] min-h-[38px] px-2 rounded-lg bg-zinc-900/90 active:bg-zinc-800 text-zinc-200 flex items-center justify-center"
-              >
-                <Camera className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={onOpenMap}
-                aria-label="Open City Map"
-                className="min-w-[40px] min-h-[38px] px-2 rounded-lg bg-zinc-900/90 active:bg-zinc-800 text-zinc-200 flex items-center justify-center"
-              >
-                <MapIcon className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={onOpenInventory}
-                aria-label="Open Inventory"
-                className="min-w-[40px] min-h-[38px] px-2 rounded-lg bg-zinc-900/90 active:bg-zinc-800 text-zinc-200 flex items-center justify-center"
-              >
-                <Briefcase className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={onOpenPause}
-                aria-label="Main Menu"
-                className="min-w-[40px] min-h-[38px] px-2 rounded-lg bg-zinc-900/90 active:bg-zinc-800 text-zinc-100 flex items-center justify-center"
-              >
-                <Pause className="w-4 h-4" />
-              </button>
-            </div>
-          )}
-
-          {topPriorityBanner}
-
-          {touchControlsEnabled && !topPriorityBanner && hud.notification && (
+          {hud.notification && (
             <div
-              className={`max-w-[260px] sm:max-w-xs rounded-md border px-2.5 py-1 text-[11px] font-medium shadow-md leading-snug text-center backdrop-blur-md ${
+              className={`border-l-4 bg-zinc-950/92 px-3 py-2 text-xs font-medium shadow-xl leading-snug ${
                 hud.notification.tone === 'success'
-                  ? 'border-emerald-500/45 bg-zinc-950/85 text-emerald-300'
+                  ? 'border-emerald-400 text-emerald-200'
                   : hud.notification.tone === 'warning'
-                  ? 'border-amber-500/45 bg-zinc-950/85 text-amber-300'
-                  : 'border-white/12 bg-zinc-950/82 text-zinc-100'
+                  ? 'border-amber-400 text-amber-200'
+                  : 'border-white/60 text-zinc-100'
               }`}
             >
               {hud.notification.text}
@@ -344,38 +490,296 @@ export function GameHUD({
           )}
         </div>
 
-        {/* Top-Right: Minimal Money, Weapon, Compact Mission, and Mobile Speedometer */}
-        <div
-          className={`flex flex-col items-end gap-1.5 text-right shrink-0 ${
-            touchControlsEnabled ? 'max-w-[152px]' : 'max-w-[260px]'
-          }`}
-        >
-          <div className="rounded-lg bg-zinc-950/78 backdrop-blur-md border border-white/10 px-2.5 sm:px-3 py-1 sm:py-1.5 shadow-md">
-            <div className="font-mono-tabular text-sm sm:text-lg font-bold text-emerald-400 leading-tight">
-              ${hud.wallet.toLocaleString()}
-            </div>
-            <div className="font-mono-tabular text-[10px] sm:text-[11px] text-zinc-400 leading-tight mt-0.5">
-              Bank ${hud.bankBalance.toLocaleString()}
-              {hud.dirtyLoot > 0 && (
-                <span className="text-amber-400"> · Loot ${hud.dirtyLoot.toLocaleString()}</span>
+        {/* Top-Center: Touch Toolbar (Mobile ONLY) + Active Event Banner */}
+        <div className="flex flex-col items-center gap-1.5 flex-1 min-w-0">
+          {touchControlsEnabled && (
+            <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-1 border border-white/15 bg-zinc-950/92 p-1 shadow-lg max-w-full">
+              <button
+                type="button"
+                onClick={onTogglePhone}
+                aria-label="Open iPhone Duo"
+                className={`min-w-[38px] min-h-[38px] sm:min-w-[42px] sm:min-h-[42px] px-1.5 flex items-center justify-center ${
+                  phoneOpen ? 'bg-amber-400 text-zinc-950' : 'bg-zinc-900 text-zinc-100'
+                }`}
+              >
+                <Smartphone className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onSwitchProtagonist}
+                aria-label="Switch Character"
+                className="min-w-[38px] min-h-[38px] sm:min-w-[42px] sm:min-h-[42px] px-1.5 bg-zinc-900 text-emerald-300 flex items-center justify-center"
+              >
+                <UserRound className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onCallKong}
+                aria-label="Call King Kong"
+                className="min-w-[38px] min-h-[38px] sm:min-w-[42px] sm:min-h-[42px] px-1.5 bg-zinc-900 text-amber-300 flex items-center justify-center"
+              >
+                <Volume2 className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onCycleCamera}
+                aria-label="Switch Camera"
+                className="min-w-[38px] min-h-[38px] sm:min-w-[42px] sm:min-h-[42px] px-1.5 bg-zinc-900 text-zinc-200 flex items-center justify-center"
+              >
+                <Camera className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenMap}
+                aria-label="Open World Map"
+                className="min-w-[38px] min-h-[38px] sm:min-w-[42px] sm:min-h-[42px] px-1.5 bg-zinc-900 text-zinc-200 flex items-center justify-center"
+              >
+                <MapIcon className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenInventory}
+                aria-label="Open Inventory"
+                className="hidden sm:flex min-w-[42px] min-h-[42px] px-1.5 bg-zinc-900 text-zinc-200 items-center justify-center"
+              >
+                <Briefcase className="w-4 h-4" />
+              </button>
+              {onToggleFullscreen && (
+                <button
+                  type="button"
+                  onClick={onToggleFullscreen}
+                  aria-label="Toggle Fullscreen"
+                  className="min-w-[38px] min-h-[38px] sm:min-w-[42px] sm:min-h-[42px] px-1.5 bg-zinc-900 text-sky-300 flex items-center justify-center"
+                >
+                  <Maximize2 className="w-4 h-4" />
+                </button>
               )}
+              <button
+                type="button"
+                onClick={onOpenPause}
+                aria-label="Pause Menu"
+                className="min-w-[38px] min-h-[38px] sm:min-w-[42px] sm:min-h-[42px] px-1.5 bg-zinc-900 text-zinc-100 flex items-center justify-center"
+              >
+                <Pause className="w-4 h-4" />
+              </button>
             </div>
-            {!hud.inVehicle && hud.equippedWeapon !== 'unarmed' && (
-              <div className="mt-1 pt-1 border-t border-white/10 flex items-center justify-end gap-1.5 text-[10px] sm:text-[11px] font-mono-tabular">
-                <span className="text-zinc-300 font-medium truncate">{hud.weaponName}</span>
-                <span className="text-amber-400 shrink-0">
-                  {hud.reloading ? 'Reloading' : `${hud.ammoInMag}/${hud.ammoReserve}`}
+          )}
+
+          {hud.multiplayer?.roomCode && (
+            <div className="pointer-events-auto flex flex-wrap items-center justify-center gap-2 border border-cyan-400/55 bg-zinc-950/92 px-3 py-1.5 shadow-xl">
+              <div className="flex items-center gap-1.5 text-xs font-mono-tabular">
+                <span
+                  className={`w-2 h-2 ${
+                    hud.multiplayer.connectionState === 'connected'
+                      ? 'bg-emerald-400'
+                      : 'bg-amber-400'
+                  }`}
+                />
+                <span className="font-bold text-cyan-300">{hud.multiplayer.roomCode}</span>
+                <span className="text-zinc-500">·</span>
+                <span className="text-zinc-200">
+                  {hud.multiplayer.players.filter((p) => p.connected).length} ONLINE
                 </span>
               </div>
-            )}
+
+              {hud.multiplayer.mode === 'arena_brawl' && (
+                <div className="font-mono-tabular text-xs font-bold text-amber-300">
+                  {hud.multiplayer.status === 'ended'
+                    ? `WINNER: ${hud.multiplayer.winnerName || 'DRAW'}`
+                    : `${String(Math.floor(hud.multiplayer.timeLeftSec / 60)).padStart(2, '0')}:${String(
+                        Math.floor(hud.multiplayer.timeLeftSec % 60)
+                      ).padStart(2, '0')}`}
+                </div>
+              )}
+
+              {(() => {
+                const me = hud.multiplayer.players.find((p) => p.id === hud.multiplayer?.selfId);
+                return me ? (
+                  <div className="font-mono-tabular text-xs text-zinc-200">
+                    <span className="text-emerald-300 font-bold">{me.kills} KO</span>
+                    <span className="text-zinc-500 mx-1">·</span>
+                    <span className="text-amber-300 font-bold">{me.score} PTS</span>
+                  </div>
+                ) : null;
+              })()}
+
+              {hud.multiplayer.spawnProtectMs > 0 && (
+                <div className="flex items-center gap-1 px-1.5 py-0.5 bg-cyan-500/20 border border-cyan-400/60 text-[10px] font-mono-tabular font-bold text-cyan-200">
+                  <Shield className="w-3 h-3" />
+                  <span>SHIELD {(hud.multiplayer.spawnProtectMs / 1000).toFixed(1)}s</span>
+                </div>
+              )}
+
+              {onOpenScoreboard && (
+                <button
+                  type="button"
+                  onClick={onOpenScoreboard}
+                  className="px-2 py-0.5 bg-zinc-900 hover:bg-zinc-800 border border-white/15 text-[11px] font-gta tracking-wider text-white flex items-center gap-1 cursor-pointer"
+                >
+                  <Trophy className="w-3 h-3 text-amber-300" />
+                  <span>{touchControlsEnabled ? 'BOARD' : 'SCORE [F9]'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {eventBanner}
+
+          {/* TITAN KAIJU ARENA: SPACEGODZILLA VS. KING KONG LIVE HEALTH BARS */}
+          {hud.arenaState && (
+            <div className="w-full max-w-[460px] border border-fuchsia-400/65 bg-zinc-950/92 px-3 py-2 shadow-[0_0_24px_rgba(168,85,247,0.28)]">
+              <div className="flex items-center justify-between text-[11px] font-gta tracking-wider leading-none mb-1.5">
+                <span className="text-amber-300">
+                  KING KONG · {hud.arenaState.kongHp}/{hud.arenaState.kongMaxHp}
+                </span>
+                <span className="px-1.5 py-0.5 bg-rose-600 text-white text-[10px]">
+                  {hud.arenaState.winner
+                    ? `WINNER: ${hud.arenaState.winner.toUpperCase()}`
+                    : hud.arenaState.active
+                    ? `TITAN CLASH · ${hud.arenaState.distance}M`
+                    : 'TITAN ARENA STANDBY'}
+                </span>
+                <span className="text-fuchsia-300">
+                  SPACEGODZILLA · {hud.arenaState.spaceGodzillaHp}/{hud.arenaState.spaceGodzillaMaxHp}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="h-2.5 bg-zinc-900 border border-zinc-800 overflow-hidden">
+                  <div
+                    className="h-full bg-amber-400 transition-all duration-150"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, Math.round((hud.arenaState.kongHp / Math.max(1, hud.arenaState.kongMaxHp)) * 100))
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <div className="h-2.5 bg-zinc-900 border border-zinc-800 overflow-hidden flex justify-end">
+                  <div
+                    className="h-full bg-fuchsia-500 transition-all duration-150"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(
+                          100,
+                          Math.round(
+                            (hud.arenaState.spaceGodzillaHp / Math.max(1, hud.arenaState.spaceGodzillaMaxHp)) * 100
+                          )
+                        )
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* AVENGERS SUIT POWER & FLIGHT STRIP */}
+          {hud.activeSuit !== 'none' && !hud.inVehicle && hud.suitPowers && (
+            <div
+              className="w-full max-w-[480px] border bg-zinc-950/92 px-3 py-1.5 shadow-xl"
+              style={{ borderColor: hud.suitPowers.accentColor }}
+            >
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-gta text-sm sm:text-base tracking-wider text-white leading-none truncate">
+                  {hud.suitName.toUpperCase()}
+                </span>
+                <span
+                  className="px-1.5 py-0.5 font-gta text-[10px] tracking-wider leading-none text-zinc-950 shrink-0"
+                  style={{ backgroundColor: hud.suitPowers.accentColor }}
+                >
+                  {hud.suitPowers.isFlying
+                    ? 'FLIGHT ON'
+                    : hud.suitPowers.canFly
+                    ? 'SPACE: FLY'
+                    : hud.suitPowers.mobility.toUpperCase()}
+                </span>
+              </div>
+              {!touchControlsEnabled && (
+                <div className="mt-1 flex flex-wrap items-center justify-center gap-1.5 text-[10px] font-gta-sub uppercase tracking-wider">
+                  <span className="px-1.5 py-0.5 bg-zinc-900 border border-zinc-700 text-zinc-200">
+                    <span className="text-amber-300">[LMB]</span> {hud.suitPowers.primary}
+                    {hud.suitPowers.primaryCd > 0 && (
+                      <span className="ml-1 text-rose-400">{hud.suitPowers.primaryCd}s</span>
+                    )}
+                  </span>
+                  <span className="px-1.5 py-0.5 bg-zinc-900 border border-zinc-700 text-zinc-200">
+                    <span className="text-cyan-300">[RMB/Q]</span> {hud.suitPowers.signature}
+                    {hud.suitPowers.signatureCd > 0 && (
+                      <span className="ml-1 text-rose-400">{hud.suitPowers.signatureCd}s</span>
+                    )}
+                  </span>
+                  <span className="px-1.5 py-0.5 bg-zinc-900 border border-zinc-700 text-zinc-200">
+                    <span className="text-fuchsia-300">[R]</span> {hud.suitPowers.ultimate}
+                    {hud.suitPowers.ultimateCd > 0 && (
+                      <span className="ml-1 text-rose-400">{hud.suitPowers.ultimateCd}s</span>
+                    )}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* WALKABLE YACHT DECK INDICATOR */}
+          {hud.nearBoatDeck && !hud.inVehicle && (
+            <div className="border border-sky-400/70 bg-sky-950/90 px-3 py-1 font-gta text-xs tracking-wider text-sky-200 shadow-lg">
+              ABOARD LUXURY YACHT DECK · WALK FREE OR PRESS [F] AT HELM TO SAIL
+            </div>
+          )}
+        </div>
+
+        {/* Top-Right: Authentic GTA Cash, Bank, 6-Star Wanted, Weapon & Mission Objective */}
+        <div className="flex flex-col items-end gap-1 text-right shrink-0">
+          {/* GTA Cash & Bank */}
+          <div className="leading-none">
+            <div className={`font-gta text-emerald-400 gta-outline tracking-wider ${touchControlsEnabled ? 'text-xl sm:text-3xl' : 'text-3xl sm:text-4xl'}`}>
+              ${hud.wallet.toLocaleString()}
+            </div>
+            <div className={`font-gta-sub text-zinc-200 gta-outline tracking-wider mt-0.5 ${touchControlsEnabled ? 'text-[10px] sm:text-xs' : 'text-xs sm:text-sm'}`}>
+              BANK ${hud.bankBalance.toLocaleString()}
+              {hud.dirtyLoot > 0 && (
+                <span className="text-amber-300"> · LOOT ${hud.dirtyLoot.toLocaleString()}</span>
+              )}
+            </div>
           </div>
 
-          {touchControlsEnabled && vehicleTelemetry}
+          {/* Classic 6-Star GTA Wanted Row (only appears when wanted) */}
+          {hud.streetHeatLevel > 0 && (
+            <div className="flex items-center gap-1 mt-0.5">
+              {[1, 2, 3, 4, 5, 6].map((star) => {
+                const active = star <= hud.streetHeatLevel;
+                return (
+                  <Star
+                    key={star}
+                    className={`w-5 h-5 drop-shadow-[0_2px_4px_rgba(0,0,0,0.95)] ${
+                      active
+                        ? 'text-amber-300 fill-amber-300'
+                        : 'text-zinc-700/80 fill-zinc-900/70'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          )}
 
+          {/* Equipped Weapon & Ammo (only when holding a weapon on foot) */}
+          {!hud.inVehicle && hud.equippedWeapon !== 'unarmed' && (
+            <div className="font-gta text-lg tracking-wider text-white gta-outline leading-none mt-1">
+              {hud.weaponName}{' '}
+              <span className="text-amber-300 ml-1">
+                {hud.reloading ? 'RELOAD' : `${hud.ammoInMag}/${hud.ammoReserve}`}
+              </span>
+            </div>
+          )}
+
+          {/* Active Mission OR Waypoint Distance */}
           {hud.activeMission && (
-            <div className="rounded-lg bg-zinc-950/78 backdrop-blur-md border border-amber-500/35 px-2.5 py-1 text-[10px] sm:text-[11px] shadow-md max-w-full">
-              <div className="text-amber-300 font-medium truncate">{hud.activeMission.objectiveLabel}</div>
-              <div className="text-zinc-400 font-mono-tabular mt-0.5">
+            <div className="mt-1 border-r-4 border-amber-400 bg-zinc-950/88 px-3 py-1.5 shadow-lg max-w-[240px]">
+              <div className="font-gta text-base tracking-wider text-amber-300 leading-tight truncate">
+                {hud.activeMission.objectiveLabel}
+              </div>
+              <div className="font-mono-tabular text-[11px] text-zinc-300">
                 {hud.activeMission.distanceMeters}m
                 {hud.activeMission.timeRemaining !== undefined && (
                   <span className={hud.activeMission.timeRemaining < 20 ? ' text-red-400' : ' text-amber-300'}>
@@ -387,48 +791,162 @@ export function GameHUD({
           )}
 
           {!hud.activeMission && hud.customWaypoint && (
-            <div className="rounded-lg bg-zinc-950/78 backdrop-blur-md border border-sky-400/35 px-2.5 py-1 text-[10px] sm:text-[11px] text-sky-300 font-mono-tabular truncate max-w-full">
+            <div className="mt-0.5 border-r-4 border-sky-400 bg-zinc-950/85 px-2.5 py-1 font-gta-sub text-xs text-sky-300 tracking-wider">
               {hud.customWaypoint.label} ·{' '}
               {Math.round(Math.hypot(hud.playerX - hud.customWaypoint.x, hud.playerZ - hud.customWaypoint.z))}m
             </div>
           )}
+
+          {touchControlsEnabled && vehicleSpeedometer}
         </div>
       </div>
 
-      {/* SUBTLE CENTER CROSSHAIR (minimal dot in FPV on foot; precision reticle when aiming/armed) */}
-      {!hud.inVehicle && !phoneOpen && (hud.cameraMode === 'fpv' || hud.isAiming || hud.equippedWeapon !== 'unarmed') && (
+      {/* ROCK DRAKE TARGET-DASH RETICLE (only when riding Rock Drake in GLIDING or CLIMBING with valid lock) */}
+      {hud.ridingDrake &&
+        !phoneOpen &&
+        (hud.drakeState === 'GLIDING' || hud.drakeState === 'CLIMBING') &&
+        hud.drakeDashTarget?.valid && (
+          <div className="pointer-events-none fixed inset-0 flex items-center justify-center">
+            <div className="relative flex flex-col items-center">
+              <div
+                className={`relative w-12 h-12 flex items-center justify-center ${
+                  !hud.drakeDashTarget.hasStamina
+                    ? 'text-zinc-400'
+                    : hud.drakeDashTarget.isWall
+                    ? 'text-cyan-300'
+                    : 'text-emerald-300'
+                }`}
+              >
+                <div className="w-8 h-8 rotate-45 border-2 border-current shadow-[0_0_12px_rgba(34,211,238,0.45)]" />
+                <div className="absolute w-1.5 h-1.5 bg-current" />
+                <div className="absolute -top-1 w-0.5 h-2.5 bg-current" />
+                <div className="absolute -bottom-1 w-0.5 h-2.5 bg-current" />
+                <div className="absolute -left-1 h-0.5 w-2.5 bg-current" />
+                <div className="absolute -right-1 h-0.5 w-2.5 bg-current" />
+              </div>
+              <div className="mt-2 border border-white/20 bg-zinc-950/90 px-2 py-0.5 font-gta text-xs tracking-wider text-white shadow-lg whitespace-nowrap">
+                {hud.drakeDashTarget.hasStamina
+                  ? `${hud.drakeDashTarget.isWall ? 'WALL DASH' : 'DASH'} · ${hud.drakeDashTarget.distance}M`
+                  : `LOW STAMINA · ${hud.drakeDashTarget.distance}M`}
+              </div>
+            </div>
+          </div>
+        )}
+
+      {/* FJORDUR DINO TARGET RETICLE (Shadowmane Teleport Strike & Rock Drake Target Dash) */}
+      {hud.ridingDino && !phoneOpen && hud.dinoHud?.targetReticle?.valid && (
         <div className="pointer-events-none fixed inset-0 flex items-center justify-center">
-          <div className="relative w-5 h-5 flex items-center justify-center">
+          <div className="relative flex flex-col items-center">
             <div
-              className={`rounded-full transition-all ${
-                hud.isAiming
-                  ? 'w-1.5 h-1.5 bg-white shadow'
-                  : hud.equippedWeapon !== 'unarmed'
-                  ? 'w-1.5 h-1.5 bg-white/85 shadow'
-                  : 'w-1 h-1 bg-white/55 ring-1 ring-black/40'
+              className={`relative w-12 h-12 flex items-center justify-center ${
+                !hud.dinoHud.targetReticle.hasStamina
+                  ? 'text-zinc-400'
+                  : hud.dinoHud.species === 'shadowmane'
+                  ? 'text-fuchsia-300'
+                  : hud.dinoHud.targetReticle.isWall
+                  ? 'text-cyan-300'
+                  : 'text-emerald-300'
               }`}
-            />
-            {hud.isAiming && (
-              <>
-                <div className="absolute top-0 w-0.5 h-1.5 bg-amber-400" />
-                <div className="absolute bottom-0 w-0.5 h-1.5 bg-amber-400" />
-                <div className="absolute left-0 h-0.5 w-1.5 bg-amber-400" />
-                <div className="absolute right-0 h-0.5 w-1.5 bg-amber-400" />
-              </>
-            )}
+            >
+              <div className="w-8 h-8 rotate-45 border-2 border-current shadow-[0_0_12px_rgba(34,211,238,0.45)]" />
+              <div className="absolute w-1.5 h-1.5 bg-current" />
+              <div className="absolute -top-1 w-0.5 h-2.5 bg-current" />
+              <div className="absolute -bottom-1 w-0.5 h-2.5 bg-current" />
+              <div className="absolute -left-1 h-0.5 w-2.5 bg-current" />
+              <div className="absolute -right-1 h-0.5 w-2.5 bg-current" />
+            </div>
+            <div className="mt-2 border border-white/20 bg-zinc-950/90 px-2 py-0.5 font-gta text-xs tracking-wider text-white shadow-lg whitespace-nowrap">
+              {hud.dinoHud.targetReticle.hasStamina
+                ? `${hud.dinoHud.targetReticle.label} · ${hud.dinoHud.targetReticle.distance}M`
+                : `LOW STAMINA · ${hud.dinoHud.targetReticle.distance}M`}
+            </div>
           </div>
         </div>
       )}
 
-      {/* BOTTOM ROW: Desktop Minimal Corner HUD */}
+      {/* DYNAMIC CENTER CROSSHAIR + 4-COLOR TACTICAL HIT MARKER */}
+      {!hud.inVehicle && !hud.ridingDrake && !hud.ridingDino && !hud.ridingKong && !hud.ridingGodzilla && !phoneOpen && (
+        <div className="pointer-events-none fixed inset-0 flex items-center justify-center">
+          {(() => {
+            const spread = hud.crosshairSpread ?? (hud.isAiming ? 0.1 : 0.35);
+            const showCrosshairTicks = hud.isAiming || hud.equippedWeapon !== 'unarmed';
+            const gapPx = Math.round((hud.isAiming ? 4 : 7) + spread * 10);
+            const tickCol = hud.isAiming ? 'bg-amber-400' : 'bg-white/75';
+            return (
+              <div className="relative w-12 h-12 flex items-center justify-center">
+                <div
+                  className={`rounded-full transition-all duration-75 ${
+                    hud.isAiming
+                      ? 'w-1.5 h-1.5 bg-white shadow'
+                      : hud.equippedWeapon !== 'unarmed'
+                      ? 'w-1.5 h-1.5 bg-white/90 shadow'
+                      : 'w-1 h-1 bg-white/55 ring-1 ring-black/60'
+                  }`}
+                />
+                {showCrosshairTicks && (
+                  <>
+                    <div
+                      className={`absolute w-0.5 h-1.5 ${tickCol} transition-transform duration-75`}
+                      style={{ transform: `translateY(-${gapPx}px)` }}
+                    />
+                    <div
+                      className={`absolute w-0.5 h-1.5 ${tickCol} transition-transform duration-75`}
+                      style={{ transform: `translateY(${gapPx}px)` }}
+                    />
+                    <div
+                      className={`absolute h-0.5 w-1.5 ${tickCol} transition-transform duration-75`}
+                      style={{ transform: `translateX(-${gapPx}px)` }}
+                    />
+                    <div
+                      className={`absolute h-0.5 w-1.5 ${tickCol} transition-transform duration-75`}
+                      style={{ transform: `translateX(${gapPx}px)` }}
+                    />
+                  </>
+                )}
+                {hud.hitMarker && (
+                  <div
+                    key={hud.hitMarker.seq}
+                    className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                  >
+                    {(() => {
+                      const isGold = hud.hitMarker.color === 'gold';
+                      const tickColor = isGold
+                        ? 'bg-amber-300 shadow-[0_0_8px_rgba(250,204,21,0.9)]'
+                        : hud.hitMarker.color === 'red'
+                        ? 'bg-red-500'
+                        : hud.hitMarker.color === 'yellow'
+                        ? 'bg-amber-300'
+                        : 'bg-white';
+                      const wClass = isGold ? 'w-2.5' : 'w-2';
+                      return (
+                        <>
+                          <div className={`absolute ${wClass} h-0.5 ${tickColor} -translate-x-2 -translate-y-2 rotate-45`} />
+                          <div className={`absolute ${wClass} h-0.5 ${tickColor} translate-x-2 -translate-y-2 -rotate-45`} />
+                          <div className={`absolute ${wClass} h-0.5 ${tickColor} -translate-x-2 translate-y-2 -rotate-45`} />
+                          <div className={`absolute ${wClass} h-0.5 ${tickColor} translate-x-2 translate-y-2 rotate-45`} />
+                          {isGold && (
+                            <div className="absolute w-7 h-7 rounded-full border border-amber-300/75" />
+                          )}
+                        </>
+                      );
+                    })()}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* BOTTOM ROW: Classic GTA Radar (Left), Context [E] Prompt (Center), Speedometer (Right) */}
       {!touchControlsEnabled && (
         <div className="flex items-end justify-between gap-4">
           {radarCard(false)}
 
-          {/* Bottom-Center: Context Prompt + Foldable iPhone Duo Trigger */}
-          <div className="pointer-events-auto flex flex-col items-center gap-1.5">
+          {/* Strictly Contextual Bottom-Center Prompt / Emote Strip ONLY */}
+          <div className="pointer-events-auto flex flex-col items-center gap-2">
             {emoteBarOpen && !hud.inVehicle && (
-              <div className="rounded-lg border border-white/15 bg-zinc-950/90 backdrop-blur-md p-1.5 flex flex-wrap items-center justify-center gap-1 shadow-xl">
+              <div className="border border-white/15 bg-zinc-950/94 p-1.5 flex flex-wrap items-center justify-center gap-1 shadow-xl">
                 {EMOTE_CATALOG.map((em) => {
                   const active = hud.activeEmote === em.id;
                   return (
@@ -436,9 +954,9 @@ export function GameHUD({
                       key={em.id}
                       type="button"
                       onClick={() => onTriggerEmote(em.id)}
-                      className={`px-2 py-1 rounded text-xs font-medium transition-colors ${
+                      className={`px-2.5 py-1 text-xs font-gta tracking-wider transition-colors cursor-pointer ${
                         active
-                          ? 'bg-amber-500 text-zinc-950 font-semibold'
+                          ? 'bg-amber-400 text-zinc-950'
                           : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700'
                       }`}
                     >
@@ -446,143 +964,48 @@ export function GameHUD({
                     </button>
                   );
                 })}
-                {hud.activeEmote !== 'none' && (
-                  <button
-                    type="button"
-                    onClick={() => onTriggerEmote('none')}
-                    className="px-2 py-1 rounded text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-rose-300"
-                  >
-                    Stop
-                  </button>
-                )}
               </div>
             )}
 
             {hud.prompt && (
-              <div className="rounded-lg border border-white/20 bg-zinc-950/88 backdrop-blur-md px-3.5 py-1.5 shadow-xl flex flex-wrap items-center gap-2">
+              <div className="border border-white/25 bg-zinc-950/94 px-4 py-2 shadow-2xl flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={onInteract}
-                  className="flex items-center gap-2 hover:brightness-110"
+                  className="flex items-center gap-2 hover:brightness-110 cursor-pointer"
                 >
-                  <kbd className="px-1.5 py-0.5 text-[11px] font-mono-tabular font-bold bg-white text-zinc-950 rounded">
+                  <kbd className="px-2 py-0.5 font-gta text-base bg-white text-zinc-950 leading-none">
                     {hud.prompt.key}
                   </kbd>
-                  <span className="text-xs font-medium text-zinc-100">{hud.prompt.label}</span>
+                  <span className="font-gta text-lg tracking-wider text-white leading-none">
+                    {hud.prompt.label}
+                  </span>
                 </button>
                 {hud.prompt.secondaryKey && hud.prompt.secondaryLabel && (
                   <>
-                    <span className="h-3.5 w-px bg-zinc-700" />
+                    <span className="h-4 w-px bg-zinc-700" />
                     <button
                       type="button"
                       onClick={onSecondaryAction}
-                      className="flex items-center gap-2 hover:brightness-110"
+                      className="flex items-center gap-2 hover:brightness-110 cursor-pointer"
                     >
-                      <kbd className="px-1.5 py-0.5 text-[11px] font-mono-tabular font-bold bg-rose-500 text-white rounded">
+                      <kbd className="px-2 py-0.5 font-gta text-base bg-rose-500 text-white leading-none">
                         {hud.prompt.secondaryKey}
                       </kbd>
-                      <span className="text-xs font-medium text-rose-300">{hud.prompt.secondaryLabel}</span>
+                      <span className="font-gta text-lg tracking-wider text-rose-300 leading-none">
+                        {hud.prompt.secondaryLabel}
+                      </span>
                     </button>
                   </>
                 )}
               </div>
             )}
-
-            {!zenMode && (
-              <div className="rounded-lg border border-white/12 bg-zinc-950/88 backdrop-blur-md px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-1.5 text-xs text-zinc-300 shadow-lg">
-                <button
-                  type="button"
-                  onClick={onCycleRadio}
-                  className="flex items-center gap-1 px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700/80 whitespace-nowrap"
-                >
-                  <Radio className="w-3.5 h-3.5 text-amber-400" />
-                  <span className="max-w-[90px] truncate">{hud.radioStationName}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onCycleCamera}
-                  className="flex items-center gap-1 px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700/80 whitespace-nowrap"
-                >
-                  <Camera className="w-3.5 h-3.5 text-zinc-300" />
-                  <span>{cameraLabel} [P]</span>
-                </button>
-                {!hud.inVehicle && (
-                  <button
-                    type="button"
-                    onClick={onToggleEmotes}
-                    className={`flex items-center gap-1 px-2 py-1 rounded border whitespace-nowrap ${
-                      emoteBarOpen
-                        ? 'bg-amber-500 text-zinc-950 border-amber-400 font-semibold'
-                        : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border-zinc-700/80'
-                    }`}
-                  >
-                    <Smile className="w-3.5 h-3.5" />
-                    <span>Emotes [G]</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={onOpenMap}
-                  className="flex items-center gap-1 px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700/80 whitespace-nowrap"
-                >
-                  <MapIcon className="w-3.5 h-3.5 text-sky-400" />
-                  <span>Full Map</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenInventory}
-                  className="flex items-center gap-1 px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700/80 whitespace-nowrap"
-                >
-                  <Briefcase className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Gear</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenPause}
-                  className="flex items-center gap-1 px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700/80 whitespace-nowrap"
-                >
-                  <Pause className="w-3.5 h-3.5 text-zinc-300" />
-                  <span>Menu [ESC]</span>
-                </button>
-              </div>
-            )}
-
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={onTogglePhone}
-                title="Open Foldable iPhone Duo [Tab / M]"
-                className={`flex items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-[10px] font-medium transition-colors backdrop-blur-md ${
-                  phoneOpen
-                    ? 'border-white/50 bg-white text-zinc-950 font-semibold'
-                    : 'border-white/15 bg-zinc-950/75 text-zinc-200 hover:text-white hover:border-white/30'
-                }`}
-              >
-                <Smartphone className="w-3 h-3" />
-                <span>iPhone Duo [Tab / M]</span>
-              </button>
-              <button
-                type="button"
-                onClick={onToggleZen}
-                title="Toggle Quick Bar [H]"
-                className="flex items-center gap-1 rounded-md border border-white/10 bg-zinc-950/70 px-2.5 py-0.5 text-[10px] text-zinc-400 hover:text-zinc-100 transition-colors backdrop-blur-md"
-              >
-                {zenMode ? (
-                  <>
-                    <ChevronUp className="w-3 h-3" />
-                    <span>Tools [H]</span>
-                  </>
-                ) : (
-                  <>
-                    <ChevronDown className="w-3 h-3" />
-                    <span>Hide [H]</span>
-                  </>
-                )}
-              </button>
-            </div>
           </div>
 
-          <div className="w-[196px] flex justify-end">{vehicleTelemetry}</div>
+          {/* Bottom-Right: Speedometer when driving, or clean silent space when on foot */}
+          <div className="flex flex-col items-end gap-1.5 min-w-[180px]">
+            {vehicleSpeedometer}
+          </div>
         </div>
       )}
     </div>

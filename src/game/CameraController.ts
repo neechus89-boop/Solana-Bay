@@ -1,19 +1,25 @@
 import * as THREE from 'three';
-import { CameraMode } from './types';
+import { CameraMode, RockDrakeState } from './types';
 
 export class CameraController {
   public readonly camera: THREE.PerspectiveCamera;
   public yaw = -Math.PI / 2;
   public pitch = 0.04;
   public sensitivity = 1.0;
-  public mode: CameraMode = 'fpv';
+  public mode: CameraMode = 'chase'; // Default 3rd-Person Spider-Man view!
+  public shoulderSide: 'right' | 'left' = 'right';
+  private currentShoulderSign = 1;
 
-  private currentPos = new THREE.Vector3(64, 1.65, 22);
-  private currentLook = new THREE.Vector3(64, 1.65, 12);
+  private currentPos = new THREE.Vector3(64, 3.2, 28);
+  private currentLook = new THREE.Vector3(64, 1.65, 22);
   private _desiredPos = new THREE.Vector3();
   private _desiredLook = new THREE.Vector3();
   private _euler = new THREE.Euler(0, 0, 0, 'YXZ');
   private cinematicOrbit = 0;
+  private shakeIntensity = 0;
+  private recoilPitch = 0;
+  private recoilYaw = 0;
+  private allowWidePitch = false;
 
   // Grounded First-Person physical camera motion state
   private bobPhase = 0;
@@ -27,8 +33,17 @@ export class CameraController {
   private cabinLookYawOffset = 0;
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(68, aspect, 0.08, 1400);
+    this.camera = new THREE.PerspectiveCamera(66, aspect, 0.12, 9500);
     this.camera.position.copy(this.currentPos);
+  }
+
+  public addShake(amount: number) {
+    this.shakeIntensity = Math.min(1.6, Math.max(this.shakeIntensity, amount));
+  }
+
+  public addRecoil(pitchKick: number, yawKick: number) {
+    this.recoilPitch = Math.min(0.14, this.recoilPitch + pitchKick);
+    this.recoilYaw = THREE.MathUtils.clamp(this.recoilYaw + yawKick, -0.08, 0.08);
   }
 
   public cycleMode(): CameraMode {
@@ -42,6 +57,11 @@ export class CameraController {
     this.mode = mode;
   }
 
+  public toggleShoulder(): 'right' | 'left' {
+    this.shoulderSide = this.shoulderSide === 'right' ? 'left' : 'right';
+    return this.shoulderSide;
+  }
+
   public addMouseDelta(dx: number, dy: number) {
     const scale = 0.0022 * this.sensitivity;
     if (this.mode === 'fpv') {
@@ -50,7 +70,9 @@ export class CameraController {
       this.cabinLookYawOffset = THREE.MathUtils.clamp(this.cabinLookYawOffset - dx * scale, -1.15, 1.15);
     } else {
       this.yaw -= dx * scale;
-      this.pitch = THREE.MathUtils.clamp(this.pitch + dy * scale, -0.45, 1.18);
+      const minP = this.allowWidePitch ? -1.12 : -0.45;
+      const maxP = this.allowWidePitch ? 1.18 : 1.18;
+      this.pitch = THREE.MathUtils.clamp(this.pitch + dy * scale, minP, maxP);
     }
   }
 
@@ -96,10 +118,34 @@ export class CameraController {
       isSprinting?: boolean;
       isCrouching?: boolean;
       isGrounded?: boolean;
+      isWebSwinging?: boolean;
+      isWallClimbing?: boolean;
+      ridingKong?: boolean;
+      ridingGodzilla?: boolean;
+      ridingDrake?: boolean;
+      drakeState?: RockDrakeState;
+      ridingDino?: boolean;
+      dinoCamDist?: number;
+      dinoCamHeight?: number;
+      dinoFovBoost?: number;
+      dinoWidePitch?: boolean;
+      dinoUnderwater?: boolean;
+      isDrifting?: boolean;
       phoneCameraMode?: 'off' | 'rear' | 'selfie';
       phoneZoom?: number;
     }
   ) {
+    this.allowWidePitch = Boolean(options.ridingDrake || options.dinoWidePitch);
+    // Decay Kong stomp / explosion trauma screen shake & spring recoil
+    if (this.shakeIntensity > 0) {
+      this.shakeIntensity = Math.max(0, this.shakeIntensity - dt * 1.45);
+    }
+    if (this.recoilPitch !== 0 || this.recoilYaw !== 0) {
+      this.recoilPitch = THREE.MathUtils.damp(this.recoilPitch, 0, 12, dt);
+      this.recoilYaw = THREE.MathUtils.damp(this.recoilYaw, 0, 12, dt);
+      if (Math.abs(this.recoilPitch) < 0.0005) this.recoilPitch = 0;
+      if (Math.abs(this.recoilYaw) < 0.0005) this.recoilYaw = 0;
+    }
     // Detect vehicle enter/exit transition for smooth camera blending
     if (options.inVehicle !== this.wasInVehicle) {
       this.wasInVehicle = options.inVehicle;
@@ -268,7 +314,7 @@ export class CameraController {
       }
       this.camera.position.copy(this.currentPos);
 
-      this._euler.set(this.pitch, this.yaw, bobRoll, 'YXZ');
+      this._euler.set(this.pitch + this.recoilPitch, this.yaw + this.recoilYaw, bobRoll, 'YXZ');
       this.camera.quaternion.setFromEuler(this._euler);
 
       const targetFov = options.isAiming ? 48 : options.isSprinting && speed > 4 ? 77 : options.isCrouching ? 65 : 68;
@@ -327,20 +373,54 @@ export class CameraController {
       this.yaw += diff * (1 - Math.exp(-(options.isAircraft ? 3.2 : 2.4) * dt));
     }
 
+    const machPullBack = options.inVehicle && options.speedKmh > 260 ? Math.min(7.2, (options.speedKmh - 260) * 0.004) : 0;
+    const drakePullBack = options.ridingDrake
+      ? options.drakeState === 'DASHING'
+        ? 10.2
+        : options.drakeState === 'GLIDING'
+        ? 9.2 + Math.min(2.2, Math.max(0, options.speedKmh - 80) * 0.014)
+        : options.drakeState === 'CLIMBING'
+        ? 7.8
+        : 7.4
+      : 0;
     const baseDist = options.insideInterior
       ? 4.4
+      : options.ridingGodzilla
+      ? 35.0
+      : options.ridingKong
+      ? 18.5
+      : options.ridingDino
+      ? (options.dinoCamDist ?? 9.5) + Math.min(3.5, Math.max(0, options.speedKmh - 70) * 0.018)
+      : options.ridingDrake
+      ? drakePullBack
       : options.isAircraft
       ? 15.8
       : options.isTank
       ? 11.5
       : options.inVehicle
-      ? 8.9
+      ? 8.9 + machPullBack + (options.isDrifting ? 1.15 : 0)
+      : options.isWebSwinging
+      ? 8.2
+      : options.isWallClimbing
+      ? 6.4
       : options.isAiming
       ? 3.1
-      : 5.7;
+      : 5.5;
 
-    const shoulderOffset = !options.inVehicle && options.isAiming ? 0.65 : 0;
-    const heightOffset = options.isAircraft
+    const targetSign = this.shoulderSide === 'right' ? 1 : -1;
+    this.currentShoulderSign = THREE.MathUtils.damp(this.currentShoulderSign, targetSign, 11, dt);
+    const shoulderOffset = !options.inVehicle && !options.ridingKong && !options.ridingGodzilla && !options.ridingDrake && !options.ridingDino && options.isAiming ? 0.78 * this.currentShoulderSign : 0;
+    const heightOffset = options.ridingGodzilla
+      ? 5.8
+      : options.ridingKong
+      ? 2.4
+      : options.ridingDino
+      ? (options.dinoCamHeight ?? 1.8)
+      : options.ridingDrake
+      ? options.drakeState === 'CLIMBING'
+        ? 0.45
+        : 1.55
+      : options.isAircraft
       ? 2.7
       : options.isTank
       ? 2.6
@@ -348,12 +428,12 @@ export class CameraController {
       ? 2.1
       : options.isAiming
       ? 1.55
-      : 1.72;
+      : 1.68;
 
-    const cosP = Math.cos(this.pitch);
-    const sinP = Math.sin(this.pitch);
-    const sinY = Math.sin(this.yaw);
-    const cosY = Math.cos(this.yaw);
+    const cosP = Math.cos(this.pitch - this.recoilPitch * 0.55);
+    const sinP = Math.sin(this.pitch - this.recoilPitch * 0.55);
+    const sinY = Math.sin(this.yaw + this.recoilYaw);
+    const cosY = Math.cos(this.yaw + this.recoilYaw);
 
     const rightX = cosY;
     const rightZ = -sinY;
@@ -364,28 +444,106 @@ export class CameraController {
       targetPos.z + rightZ * shoulderOffset
     );
 
-    const minCamY = options.isAircraft && targetPos.y > 6 ? targetPos.y - 3.5 : targetPos.y + 0.65;
+    const minCamY =
+      options.ridingGodzilla
+        ? targetPos.y - 6.5
+        : options.ridingKong
+        ? targetPos.y - 4.0
+        : options.ridingDino
+        ? options.dinoWidePitch || options.dinoUnderwater
+          ? targetPos.y - 10.5
+          : targetPos.y - 1.2
+        : options.ridingDrake
+        ? options.drakeState === 'GROUND'
+          ? targetPos.y + 0.35
+          : targetPos.y - 8.5
+        : options.isAircraft && targetPos.y > 6
+        ? targetPos.y - 3.5
+        : options.isWebSwinging || options.isWallClimbing
+        ? targetPos.y - 2.5
+        : targetPos.y + 0.65;
     this._desiredPos.set(
       this._desiredLook.x + sinY * cosP * baseDist,
-      Math.max(minCamY, this._desiredLook.y + sinP * baseDist + (options.isAircraft ? 2.2 : options.inVehicle ? 1.25 : 0.42)),
+      Math.max(
+        minCamY,
+        this._desiredLook.y +
+          sinP * baseDist +
+          (options.ridingGodzilla
+            ? 5.5
+            : options.ridingKong
+            ? 3.2
+            : options.ridingDino
+            ? options.dinoUnderwater
+              ? 0.4
+              : 1.15
+            : options.ridingDrake
+            ? options.drakeState === 'GLIDING' || options.drakeState === 'DASHING'
+              ? 0.9
+              : 0.55
+            : options.isAircraft
+            ? 2.2
+            : options.inVehicle
+            ? 1.25
+            : 0.42)
+      ),
       this._desiredLook.z + cosY * cosP * baseDist
     );
 
-    const smooth = options.isAiming ? 16 : options.isAircraft ? 11 : 9.5;
+    const smooth = options.isAiming
+      ? 16
+      : options.ridingDino
+      ? 12.5
+      : options.ridingDrake
+      ? options.drakeState === 'DASHING'
+        ? 15
+        : 12
+      : options.ridingGodzilla
+      ? 9
+      : options.ridingKong
+      ? 10
+      : options.isWebSwinging
+      ? 12
+      : options.isAircraft
+      ? 11
+      : 10.5;
     const alpha = 1 - Math.exp(-smooth * dt);
     this.currentPos.lerp(this._desiredPos, alpha);
     this.currentLook.lerp(this._desiredLook, alpha);
 
-    this.camera.position.copy(this.currentPos);
+    // Apply tactile Kong/Godzilla stomp/smash or Rock Drake dash/latch trauma shake
+    if (this.shakeIntensity > 0.005) {
+      const s = this.shakeIntensity * this.shakeIntensity * 0.55;
+      this.camera.position.set(
+        this.currentPos.x + (Math.random() - 0.5) * s,
+        this.currentPos.y + (Math.random() - 0.5) * s,
+        this.currentPos.z + (Math.random() - 0.5) * s
+      );
+    } else {
+      this.camera.position.copy(this.currentPos);
+    }
     this.camera.lookAt(this.currentLook);
 
     const targetFov = options.isAiming
       ? 46
+      : options.ridingDino
+      ? 66 + Math.min(24, (options.dinoFovBoost ?? 0) + Math.max(0, options.speedKmh - 45) * 0.09)
+      : options.ridingDrake
+      ? options.drakeState === 'DASHING'
+        ? 88
+        : options.drakeState === 'GLIDING'
+        ? 68 + Math.min(18, Math.max(0, options.speedKmh - 55) * 0.11)
+        : 66 + Math.min(7, options.speedKmh * 0.06)
+      : options.ridingGodzilla
+      ? 76 + Math.min(12, options.speedKmh * 0.12)
+      : options.ridingKong
+      ? 72 + Math.min(10, options.speedKmh * 0.09)
       : options.isAircraft
-      ? 65 + Math.min(20, options.speedKmh * 0.08) + (options.isNitro ? 10 : 0)
+      ? 65 + Math.min(22, options.speedKmh * 0.08) + (options.isNitro ? 10 : 0)
       : options.inVehicle
-      ? 62 + Math.min(18, options.speedKmh * 0.12) + (options.isNitro ? 11 : 0)
-      : 62;
+      ? 62 + Math.min(34, options.speedKmh * 0.032) + (options.isNitro ? 9 : 0) + (options.isDrifting ? 5 : 0)
+      : options.isWebSwinging
+      ? 80
+      : 63;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 7, dt);
       this.camera.updateProjectionMatrix();

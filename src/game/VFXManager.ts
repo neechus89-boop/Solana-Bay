@@ -16,7 +16,8 @@ interface Particle {
   color: THREE.Color;
 }
 
-const MAX_PARTICLES = 180;
+const MAX_PARTICLES = 360;
+const MAX_SKIDMARKS = 520;
 
 export class VFXManager {
   private instanced: THREE.InstancedMesh;
@@ -24,7 +25,12 @@ export class VFXManager {
   private cursor = 0;
   private dummy = new THREE.Object3D();
 
-  // Muzzle flash light (zero-allocation dynamic flash)
+  // Persistent Pooled Tire Skidmarks (InstancedMesh for 0 draw call overhead!)
+  private skidInst: THREE.InstancedMesh;
+  private skidCursor = 0;
+  private skidDirty = false;
+
+  // Muzzle flash / Atomic impact dynamic light
   private muzzleLight: THREE.PointLight;
   private muzzleTimer = 0;
 
@@ -38,11 +44,11 @@ export class VFXManager {
   private rootGroup = new THREE.Group();
 
   constructor(scene: THREE.Scene) {
-    const geo = new THREE.IcosahedronGeometry(0.32, 1);
+    const geo = new THREE.IcosahedronGeometry(0.32, 0);
     const mat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.82,
       depthWrite: false,
     });
     this.instanced = new THREE.InstancedMesh(geo, mat, MAX_PARTICLES);
@@ -73,16 +79,33 @@ export class VFXManager {
     if (this.instanced.instanceColor) this.instanced.instanceColor.needsUpdate = true;
     this.rootGroup.add(this.instanced);
 
-    // Weapon muzzle flash point light
-    this.muzzleLight = new THREE.PointLight('#fbbf24', 0, 14, 1.8);
+    // Matte Dark Rubber Tire Skidmarks InstancedMesh
+    const skidGeo = new THREE.PlaneGeometry(0.42, 1.35);
+    skidGeo.rotateX(-Math.PI / 2);
+    const skidMat = new THREE.MeshBasicMaterial({
+      color: '#111114',
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+    });
+    this.skidInst = new THREE.InstancedMesh(skidGeo, skidMat, MAX_SKIDMARKS);
+    this.skidInst.frustumCulled = false;
+    for (let i = 0; i < MAX_SKIDMARKS; i++) {
+      this.skidInst.setMatrixAt(i, zeroMat);
+    }
+    this.skidInst.instanceMatrix.needsUpdate = true;
+    this.rootGroup.add(this.skidInst);
+
+    // Weapon muzzle flash / Atomic blast light
+    this.muzzleLight = new THREE.PointLight('#fbbf24', 0, 28, 1.8);
     this.rootGroup.add(this.muzzleLight);
 
     // Coastal Seagulls over Golden Coast Beach & Marina
-    const birdMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.7 });
+    const birdMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.82 });
     const wingGeo = new THREE.BoxGeometry(0.65, 0.05, 0.22);
     const bodyGeo = new THREE.BoxGeometry(0.18, 0.14, 0.52);
 
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 8; i++) {
       const g = new THREE.Group();
       const body = new THREE.Mesh(bodyGeo, birdMat);
       const wingL = new THREE.Mesh(wingGeo, birdMat);
@@ -96,7 +119,7 @@ export class VFXManager {
         wingL,
         wingR,
         cx: 182 + (i % 3) * 28,
-        cz: -140 + i * 32,
+        cz: -140 + i * 36,
         r: 18 + (i % 4) * 9,
         speed: 0.35 + (i % 3) * 0.12,
         phase: i * 1.1,
@@ -106,11 +129,11 @@ export class VFXManager {
 
     // Solana Sky Patrol / News Helicopter cruising high over Downtown & Coast
     this.helicopter = new THREE.Group();
-    const heliPaint = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.3, metalness: 0.65 });
-    const heliAccent = new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.8 });
-    const rotorMat = new THREE.MeshStandardMaterial({ color: '#a1a1aa', roughness: 0.3, metalness: 0.8 });
-    this.heliNavRed = new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 2.2 });
-    this.heliNavGreen = new THREE.MeshStandardMaterial({ color: '#22c55e', emissive: '#22c55e', emissiveIntensity: 2.2 });
+    const heliPaint = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.72, metalness: 0.15 });
+    const heliAccent = new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0284c7', emissiveIntensity: 0.55, roughness: 0.7 });
+    const rotorMat = new THREE.MeshStandardMaterial({ color: '#a1a1aa', roughness: 0.65, metalness: 0.3 });
+    this.heliNavRed = new THREE.MeshStandardMaterial({ color: '#ef4444', emissive: '#ef4444', emissiveIntensity: 2.0 });
+    this.heliNavGreen = new THREE.MeshStandardMaterial({ color: '#22c55e', emissive: '#22c55e', emissiveIntensity: 2.0 });
 
     const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.1, 1.8, 4.4), heliPaint);
     const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.16, 0.36, 4.46), heliAccent);
@@ -132,6 +155,16 @@ export class VFXManager {
 
   public setVisible(visible: boolean) {
     this.rootGroup.visible = visible;
+  }
+
+  public addSkidMark(x: number, y: number, z: number, yaw: number, widthScale = 1.0) {
+    this.dummy.position.set(x, y + 0.045, z);
+    this.dummy.rotation.set(0, yaw, 0);
+    this.dummy.scale.set(widthScale, 1, 1.15);
+    this.dummy.updateMatrix();
+    this.skidInst.setMatrixAt(this.skidCursor, this.dummy.matrix);
+    this.skidCursor = (this.skidCursor + 1) % MAX_SKIDMARKS;
+    this.skidDirty = true;
   }
 
   private spawnParticle(opts: {
@@ -165,21 +198,56 @@ export class VFXManager {
   }
 
   public spawnDriftSmoke(x: number, y: number, z: number, intensity = 1) {
-    for (let i = 0; i < 2; i++) {
+    const count = intensity > 1.3 ? 3 : 2;
+    for (let i = 0; i < count; i++) {
       this.spawnParticle({
-        x: x + (Math.random() - 0.5) * 0.45,
+        x: x + (Math.random() - 0.5) * 0.55,
         y: y + 0.16,
-        z: z + (Math.random() - 0.5) * 0.45,
-        vx: (Math.random() - 0.5) * 1.4,
-        vy: 0.7 + Math.random() * 1.1,
-        vz: (Math.random() - 0.5) * 1.4,
-        life: 0.55 + Math.random() * 0.35,
-        startScale: 0.55 * intensity,
-        endScale: 2.3 * intensity,
-        gravity: -0.4,
-        colorHex: '#d4d4d8',
+        z: z + (Math.random() - 0.5) * 0.55,
+        vx: (Math.random() - 0.5) * 1.9,
+        vy: 0.9 + Math.random() * 1.4,
+        vz: (Math.random() - 0.5) * 1.9,
+        life: 0.65 + Math.random() * 0.35,
+        startScale: 0.72 * intensity,
+        endScale: 3.1 * intensity,
+        gravity: -0.5,
+        colorHex: i === 0 ? '#e4e4e7' : '#cbd5e1',
       });
     }
+  }
+
+  public spawnDriftSparks(x: number, y: number, z: number, backDirX: number, backDirZ: number) {
+    for (let i = 0; i < 3; i++) {
+      this.spawnParticle({
+        x: x + (Math.random() - 0.5) * 0.35,
+        y: y + 0.12,
+        z: z + (Math.random() - 0.5) * 0.35,
+        vx: backDirX * (6 + Math.random() * 7) + (Math.random() - 0.5) * 3.5,
+        vy: 1.6 + Math.random() * 2.8,
+        vz: backDirZ * (6 + Math.random() * 7) + (Math.random() - 0.5) * 3.5,
+        life: 0.24 + Math.random() * 0.14,
+        startScale: 0.26,
+        endScale: 0.04,
+        gravity: 13,
+        colorHex: i % 2 === 0 ? '#fbbf24' : '#f97316',
+      });
+    }
+  }
+
+  public spawnMachTrail(x: number, y: number, z: number, backDirX: number, backDirZ: number) {
+    this.spawnParticle({
+      x: x + (Math.random() - 0.5) * 0.3,
+      y: y + 0.55,
+      z: z + (Math.random() - 0.5) * 0.3,
+      vx: backDirX * 14 + (Math.random() - 0.5) * 2.2,
+      vy: 0.5 + Math.random() * 1.0,
+      vz: backDirZ * 14 + (Math.random() - 0.5) * 2.2,
+      life: 0.32,
+      startScale: 1.15,
+      endScale: 3.6,
+      gravity: 0,
+      colorHex: Math.random() > 0.45 ? '#38bdf8' : '#e0f2fe',
+    });
   }
 
   public spawnNitroFlame(x: number, y: number, z: number, backDirX: number, backDirZ: number) {
@@ -212,6 +280,24 @@ export class VFXManager {
         endScale: 0.05,
         gravity: 14,
         colorHex: i % 2 === 0 ? '#fbbf24' : '#fb923c',
+      });
+    }
+  }
+
+  public spawnImpactSparks(x: number, y: number, z: number, colorHex = '#fbbf24', count = 10) {
+    for (let i = 0; i < count; i++) {
+      this.spawnParticle({
+        x: x + (Math.random() - 0.5) * 0.6,
+        y: y + (Math.random() - 0.5) * 0.4,
+        z: z + (Math.random() - 0.5) * 0.6,
+        vx: (Math.random() - 0.5) * 11,
+        vy: 2.0 + Math.random() * 6.0,
+        vz: (Math.random() - 0.5) * 11,
+        life: 0.32 + Math.random() * 0.24,
+        startScale: 0.44,
+        endScale: 0.06,
+        gravity: 11,
+        colorHex,
       });
     }
   }
@@ -313,8 +399,58 @@ export class VFXManager {
     }
   }
 
+  /** Massive concrete debris chunks, dust plumes & fireballs when Godzilla collapses a building! */
+  public spawnBuildingCollapseRubble(x: number, y: number, z: number, radius = 10) {
+    this.muzzleLight.position.set(x, y + 6, z);
+    this.muzzleLight.color.set('#fb923c');
+    this.muzzleLight.intensity = 55;
+    this.muzzleTimer = 0.35;
+
+    for (let i = 0; i < 28; i++) {
+      const isDebris = i < 12;
+      const isFire = i >= 12 && i < 18;
+      this.spawnParticle({
+        x: x + (Math.random() - 0.5) * radius * 1.4,
+        y: y + 1.5 + Math.random() * 8,
+        z: z + (Math.random() - 0.5) * radius * 1.4,
+        vx: (Math.random() - 0.5) * (isDebris ? 22 : 12),
+        vy: isDebris ? 6 + Math.random() * 14 : 2.5 + Math.random() * 6,
+        vz: (Math.random() - 0.5) * (isDebris ? 22 : 12),
+        life: isDebris ? 1.15 + Math.random() * 0.45 : isFire ? 0.65 : 1.7 + Math.random() * 0.7,
+        startScale: isDebris ? 1.4 : isFire ? 2.4 : 2.8,
+        endScale: isDebris ? 0.9 : isFire ? 0.5 : 8.5,
+        gravity: isDebris ? 22 : isFire ? -1.5 : -0.8,
+        colorHex: isDebris ? '#64748b' : isFire ? '#f97316' : '#94a3b8',
+      });
+    }
+  }
+
+  /** Electric cyan-blue Atomic Breath plasma detonation VFX! */
+  public spawnAtomicImpact(x: number, y: number, z: number) {
+    this.muzzleLight.position.set(x, y + 3, z);
+    this.muzzleLight.color.set('#38bdf8');
+    this.muzzleLight.intensity = 65;
+    this.muzzleTimer = 0.25;
+
+    for (let i = 0; i < 14; i++) {
+      const core = i < 8;
+      this.spawnParticle({
+        x: x + (Math.random() - 0.5) * 4.5,
+        y: y + 1.2 + Math.random() * 3.5,
+        z: z + (Math.random() - 0.5) * 4.5,
+        vx: (Math.random() - 0.5) * 24,
+        vy: 4 + Math.random() * 14,
+        vz: (Math.random() - 0.5) * 24,
+        life: core ? 0.48 : 0.85,
+        startScale: core ? 2.2 : 3.2,
+        endScale: core ? 0.35 : 6.8,
+        gravity: core ? 3 : -1.2,
+        colorHex: core ? (i % 2 === 0 ? '#38bdf8' : '#e0f2fe') : '#0284c7',
+      });
+    }
+  }
+
   public update(dt: number, elapsed: number) {
-    // Muzzle flash decay
     if (this.muzzleTimer > 0) {
       this.muzzleTimer -= dt;
       if (this.muzzleTimer <= 0) {
@@ -322,7 +458,11 @@ export class VFXManager {
       }
     }
 
-    // Update pooled particles
+    if (this.skidDirty) {
+      this.skidDirty = false;
+      this.skidInst.instanceMatrix.needsUpdate = true;
+    }
+
     let dirty = false;
     for (let i = 0; i < MAX_PARTICLES; i++) {
       const p = this.particles[i];
@@ -376,7 +516,7 @@ export class VFXManager {
     const hz = 10 + Math.sin(hAngle) * 165;
     this.helicopter.position.set(hx, 68 + Math.sin(elapsed * 0.6) * 2.5, hz);
     this.helicopter.rotation.y = -hAngle;
-    this.helicopter.rotation.x = 0.08; // Slight forward cruise pitch
+    this.helicopter.rotation.x = 0.08;
     this.heliRotor.rotation.y += dt * 26;
     const blink = Math.sin(elapsed * 8) > 0.2 ? 2.5 : 0.2;
     this.heliNavRed.emissiveIntensity = blink;
@@ -386,5 +526,7 @@ export class VFXManager {
   public dispose() {
     this.instanced.geometry.dispose();
     (this.instanced.material as THREE.Material).dispose();
+    this.skidInst.geometry.dispose();
+    (this.skidInst.material as THREE.Material).dispose();
   }
 }

@@ -187,6 +187,10 @@ const FILTER_CSS: Record<PhotoFilterId, string> = {
   golden: 'sepia(0.24) saturate(1.22) contrast(1.06)',
   cinema: 'contrast(1.16) saturate(0.88) brightness(0.96)',
   noir: 'grayscale(1) contrast(1.22)',
+  neon_shades: 'contrast(1.18) saturate(1.38) hue-rotate(-10deg)',
+  vice_vhs: 'contrast(1.12) saturate(1.45) sepia(0.16) hue-rotate(305deg)',
+  crown: 'brightness(1.06) contrast(1.08) saturate(1.28) sepia(0.14)',
+  comic: 'contrast(1.42) saturate(1.65)',
 };
 
 interface IPhone18ProMaxProps {
@@ -463,7 +467,7 @@ export function IPhone18ProMax({
         {shutterFlash && <div className="fixed inset-0 bg-white/85 pointer-events-none transition-opacity" />}
 
         {/* Top Pro Camera Status Bar */}
-        <div className="pointer-events-auto mx-auto w-full max-w-lg rounded-2xl bg-zinc-950/85 border border-zinc-700/80 backdrop-blur-md px-3.5 py-2.5 flex items-center justify-between shadow-2xl">
+        <div className="pointer-events-auto mx-auto w-full max-w-lg rounded-2xl bg-zinc-950/92 border border-zinc-700/80 px-3.5 py-2.5 flex items-center justify-between shadow-2xl">
           <button
             type="button"
             onClick={() => setActiveApp('home')}
@@ -501,7 +505,7 @@ export function IPhone18ProMax({
         </div>
 
         {/* Bottom Camera Controls Dock */}
-        <div className="pointer-events-auto mx-auto w-full max-w-lg rounded-3xl bg-zinc-950/90 border border-zinc-700/80 backdrop-blur-md p-3.5 shadow-2xl space-y-3">
+        <div className="pointer-events-auto mx-auto w-full max-w-lg rounded-3xl bg-zinc-950/94 border border-zinc-700/80 p-3.5 shadow-2xl space-y-3">
           {/* Zoom & Filters Row */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1 bg-zinc-900 rounded-xl p-1 border border-zinc-800">
@@ -700,7 +704,7 @@ export function IPhone18ProMax({
               <div className="min-h-full p-4 flex flex-col justify-between bg-gradient-to-b from-[#1e293b] via-[#18181b] to-[#09090b]">
                 <div className="space-y-4">
                   {/* Top Widget: Solana Bay Weather & Wallet */}
-                  <div className="rounded-2xl bg-zinc-900/80 border border-white/10 p-3.5 backdrop-blur-md shadow-lg">
+                  <div className="rounded-2xl bg-zinc-900/92 border border-white/10 p-3.5 shadow-lg">
                     <div className="flex items-start justify-between">
                       <div>
                         <div className="text-[10px] uppercase tracking-wider text-zinc-400 font-medium">
@@ -767,7 +771,7 @@ export function IPhone18ProMax({
                 </div>
 
                 {/* Bottom Glass Dock */}
-                <div className="mt-5 rounded-3xl bg-white/10 border border-white/15 p-2.5 backdrop-blur-md grid grid-cols-4 gap-2">
+                <div className="mt-5 rounded-3xl bg-zinc-900/90 border border-white/15 p-2.5 grid grid-cols-4 gap-2">
                   {[
                     { id: 'camera' as PhoneAppId, icon: Camera, bg: 'bg-zinc-800' },
                     { id: 'messages' as PhoneAppId, icon: MessageCircle, bg: 'bg-emerald-600' },

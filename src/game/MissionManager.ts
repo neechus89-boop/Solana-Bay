@@ -137,10 +137,14 @@ export class MissionManager {
     // Check spatial completion for goto / drive_checkpoint
     if (obj.type === 'goto' || obj.type === 'drive_checkpoint') {
       const dist = Math.hypot(playerPos.x - obj.targetX, playerPos.z - obj.targetZ);
-      const dy = Math.abs(playerPos.y - obj.targetY);
-      if (dist <= obj.radius && dy < 4.5) {
+      const groundAtTarget = world.groundHeightAt(obj.targetX, obj.targetZ);
+      const refY = obj.targetY > 15 ? obj.targetY : Math.max(obj.targetY, groundAtTarget);
+      const dy = Math.abs(playerPos.y - refY);
+      const vertTol = obj.type === 'drive_checkpoint' && obj.targetY > 15 ? 28 : 9.5;
+      if (dist <= obj.radius && dy < vertTol) {
         this.advanceObjective(def, onProgress, onComplete);
       }
     }
   }
 }
+

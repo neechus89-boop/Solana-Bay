@@ -17,13 +17,12 @@ export class CinematicPostPass extends Pass {
     uCameraFar: { value: number };
     uAoStrength: { value: number };
     uAoRadius: { value: number };
-    uDofStart: { value: number };
-    uDofRange: { value: number };
-    uDofMaxBlur: { value: number };
     uSharpen: { value: number };
     uVignette: { value: number };
     uSaturation: { value: number };
     uContrast: { value: number };
+    uFocusAmount: { value: number };
+    uHighQuality: { value: number };
   };
 
   private material: THREE.ShaderMaterial;
@@ -41,15 +40,14 @@ export class CinematicPostPass extends Pass {
       uResolution: { value: new THREE.Vector2(Math.max(1, width), Math.max(1, height)) },
       uCameraNear: { value: camera.near },
       uCameraFar: { value: camera.far },
-      uAoStrength: { value: 0.52 },
+      uAoStrength: { value: 0.42 },
       uAoRadius: { value: 0.95 },
-      uDofStart: { value: 82.0 },
-      uDofRange: { value: 150.0 },
-      uDofMaxBlur: { value: 2.4 },
-      uSharpen: { value: 0.24 },
-      uVignette: { value: 0.06 },
-      uSaturation: { value: 0.95 },
-      uContrast: { value: 1.04 },
+      uSharpen: { value: 0.48 },
+      uVignette: { value: 0.04 },
+      uSaturation: { value: 1.11 },
+      uContrast: { value: 1.075 },
+      uFocusAmount: { value: 0.0 },
+      uHighQuality: { value: 0.0 },
     };
 
     this.material = new THREE.ShaderMaterial({
@@ -73,13 +71,12 @@ export class CinematicPostPass extends Pass {
         uniform float uCameraFar;
         uniform float uAoStrength;
         uniform float uAoRadius;
-        uniform float uDofStart;
-        uniform float uDofRange;
-        uniform float uDofMaxBlur;
         uniform float uSharpen;
         uniform float uVignette;
         uniform float uSaturation;
         uniform float uContrast;
+        uniform float uFocusAmount;
+        uniform float uHighQuality;
 
         varying vec2 vUv;
 
@@ -89,122 +86,89 @@ export class CinematicPostPass extends Pass {
           return -viewZ;
         }
 
-        float computeSSAO(vec2 uv, float centerDepth, vec2 texel) {
-          if (uAoStrength <= 0.001 || centerDepth > 240.0) return 1.0;
-
-          // Interleaved gradient noise angle eliminates banding across frames
+        float computeContactAO(vec2 uv, float centerDepth, vec2 texel) {
+          if (uAoStrength <= 0.001 || centerDepth > 220.0) return 1.0;
           float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
           float baseAngle = noise * 6.2831853;
-
-          // Screen-space radius scales inversely with distance (world-consistent contact AO)
-          float pxRad = clamp((uAoRadius * uResolution.y * 0.36) / max(centerDepth, 1.2), 2.0, 13.0);
-          float maxRange = clamp(uAoRadius * 1.75 + centerDepth * 0.015, 1.2, 5.5);
+          float pxRad = clamp((uAoRadius * uResolution.y * 0.34) / max(centerDepth, 1.4), 2.0, 13.0);
+          float maxRange = clamp(uAoRadius * 1.6 + centerDepth * 0.012, 1.0, 4.8);
           float bias = 0.035 + centerDepth * 0.0018;
-
           float occ = 0.0;
-          float totalWeight = 0.0;
+          float pairCount = uHighQuality > 0.5 ? 4.0 : 2.0;
 
-          // 4 symmetric opposing pairs (8 depth taps total):
-          // Flat sloped surfaces cancel out (d1 + d2)/2 == d; concave crevices darken cleanly.
+          // 2-pair (4 tap) on High/Ultra, 4-pair (8 tap) multi-ring Contact AO on Cinematic Ultra-Clean!
           for (int i = 0; i < 4; i++) {
-            float fi = float(i);
-            float ang = baseAngle + fi * 0.78539816; // 45 deg steps covering full 360 via +/- pairs
-            float ring = (i == 0 || i == 2) ? 0.55 : 1.0;
-            vec2 off = vec2(cos(ang), sin(ang)) * (pxRad * ring) * texel;
-
+            if (float(i) >= pairCount) break;
+            float ang = baseAngle + float(i) * (3.14159265 / pairCount);
+            float radScale = (i >= 2) ? 0.54 : 1.0;
+            vec2 off = vec2(cos(ang), sin(ang)) * pxRad * radScale * texel;
             float d1 = getLinearDepth(uv + off);
             float d2 = getLinearDepth(uv - off);
-
             float diff1 = centerDepth - d1;
             float diff2 = centerDepth - d2;
-
-            // Reject silhouette jumps cleanly so foreground objects never get dark halos
-            float w1 = smoothstep(maxRange, maxRange * 0.12, abs(diff1));
-            float w2 = smoothstep(maxRange, maxRange * 0.12, abs(diff2));
-
-            // Symmetric concavity test: average depth closer than center means crevice/contact
+            float w1 = smoothstep(maxRange, maxRange * 0.14, abs(diff1));
+            float w2 = smoothstep(maxRange, maxRange * 0.14, abs(diff2));
             float pairDiff = (diff1 * w1 + diff2 * w2) * 0.5;
-            float pairValid = min(w1, w2);
-            float sampleOcc = smoothstep(bias, maxRange * 0.45, pairDiff) * (0.35 + 0.65 * pairValid);
-
-            occ += sampleOcc;
-            totalWeight += 1.0;
+            occ += smoothstep(bias, maxRange * 0.44, pairDiff) * (0.42 + 0.58 * min(w1, w2));
           }
-
-          float ao = 1.0 - clamp((occ / max(totalWeight, 1.0)) * uAoStrength * 1.45, 0.0, 0.68);
-          // Fade out smoothly at far distances
-          float distFade = smoothstep(240.0, 140.0, centerDepth);
-          return mix(1.0, ao, distFade);
+          float ao = 1.0 - clamp((occ / pairCount) * uAoStrength * 1.42, 0.0, 0.58);
+          return mix(1.0, ao, smoothstep(220.0, 125.0, centerDepth));
         }
 
         void main() {
           vec2 texel = 1.0 / uResolution;
           vec4 baseTex = texture2D(tDiffuse, vUv);
           vec3 col = baseTex.rgb;
-          float depth = getLinearDepth(vUv);
 
-          // 1. Distance-gated Depth-of-Field (strictly 0.0 on player, vehicle, road & nearby city)
-          float coc = (uDofMaxBlur > 0.05 && depth < uCameraFar * 0.96)
-            ? smoothstep(uDofStart, uDofStart + max(uDofRange, 1.0), depth)
-            : 0.0;
-
-          if (coc > 0.025) {
-            float blurPx = coc * uDofMaxBlur;
-            vec2 bStep = blurPx * texel;
-            vec3 acc = col;
-            float wSum = 1.0;
-
-            vec2 uv0 = clamp(vUv + vec2(1.0, 0.0) * bStep, vec2(0.001), vec2(0.999));
-            float w0 = smoothstep(uDofStart * 0.78, uDofStart * 1.02, getLinearDepth(uv0));
-            acc += texture2D(tDiffuse, uv0).rgb * w0; wSum += w0;
-
-            vec2 uv1 = clamp(vUv + vec2(0.5, 0.866) * bStep, vec2(0.001), vec2(0.999));
-            float w1 = smoothstep(uDofStart * 0.78, uDofStart * 1.02, getLinearDepth(uv1));
-            acc += texture2D(tDiffuse, uv1).rgb * w1; wSum += w1;
-
-            vec2 uv2 = clamp(vUv + vec2(-0.5, 0.866) * bStep, vec2(0.001), vec2(0.999));
-            float w2 = smoothstep(uDofStart * 0.78, uDofStart * 1.02, getLinearDepth(uv2));
-            acc += texture2D(tDiffuse, uv2).rgb * w2; wSum += w2;
-
-            vec2 uv3 = clamp(vUv + vec2(-1.0, 0.0) * bStep, vec2(0.001), vec2(0.999));
-            float w3 = smoothstep(uDofStart * 0.78, uDofStart * 1.02, getLinearDepth(uv3));
-            acc += texture2D(tDiffuse, uv3).rgb * w3; wSum += w3;
-
-            vec2 uv4 = clamp(vUv + vec2(-0.5, -0.866) * bStep, vec2(0.001), vec2(0.999));
-            float w4 = smoothstep(uDofStart * 0.78, uDofStart * 1.02, getLinearDepth(uv4));
-            acc += texture2D(tDiffuse, uv4).rgb * w4; wSum += w4;
-
-            vec2 uv5 = clamp(vUv + vec2(0.5, -0.866) * bStep, vec2(0.001), vec2(0.999));
-            float w5 = smoothstep(uDofStart * 0.78, uDofStart * 1.02, getLinearDepth(uv5));
-            acc += texture2D(tDiffuse, uv5).rgb * w5; wSum += w5;
-
-            col = acc / wSum;
-          } else if (uSharpen > 0.01 && depth < 140.0) {
-            // Crisp Contrast-Adaptive foreground sharpening for sharp cars, road textures & architecture
+          // 1. Edge-Preserving Contrast-Adaptive Sharpening (ZERO blur, ZERO bloom halo!)
+          if (uSharpen > 0.01) {
             vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, texel.y)).rgb;
             vec3 s = texture2D(tDiffuse, vUv - vec2(0.0, texel.y)).rgb;
             vec3 e = texture2D(tDiffuse, vUv + vec2(texel.x, 0.0)).rgb;
             vec3 w = texture2D(tDiffuse, vUv - vec2(texel.x, 0.0)).rgb;
+            vec3 minC = min(col, min(min(n, s), min(e, w)));
+            vec3 maxC = max(col, max(max(n, s), max(e, w)));
             vec3 blur4 = (n + s + e + w) * 0.25;
-            vec3 detail = clamp(col - blur4, vec3(-0.12), vec3(0.12));
-            col += detail * uSharpen;
+            // Adaptive weight attenuates sharpening on already high-contrast silhouette edges (no ringing)
+            vec3 contrastSpan = clamp(maxC - minC, vec3(0.0), vec3(1.0));
+            vec3 adaptWeight = 1.0 - smoothstep(0.35, 0.92, contrastSpan) * 0.55;
+            vec3 detail = clamp((col - blur4) * adaptWeight, vec3(-0.18), vec3(0.18));
+            col += detail * (uSharpen + uFocusAmount * 0.12 + uHighQuality * 0.10);
           }
 
-          // 2. Apply Grounded Screen-Space Ambient Occlusion (preserve sunlit sky)
-          if (depth < uCameraFar * 0.92) {
-            float ao = computeSSAO(vUv, depth, texel);
-            col *= ao;
+          // 2. Crisp 3D Contact AO when depth texture is bound (grounds wheels, buildings & characters)
+          if (uAoStrength > 0.01) {
+            float depth = getLinearDepth(vUv);
+            if (depth > 0.2 && depth < uCameraFar * 0.94) {
+              col *= computeContactAO(vUv, depth, texel);
+            }
           }
 
-          // 3. Natural Southern California Photographic Grade (zero neon oversaturation)
+          // 3. Ultra-Clean Daylight Realism Grading (neutral-crisp shadows, punchy sunlit micro-contrast)
           float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-          col = mix(vec3(luma), col, uSaturation);
-          col = (col - 0.5) * uContrast + 0.5;
-          col *= vec3(1.008, 1.0, 0.988);
+          col = mix(vec3(luma), col, uSaturation + uHighQuality * 0.04 - uFocusAmount * 0.28);
+          col = (col - 0.5) * (uContrast + uHighQuality * 0.035 + uFocusAmount * 0.08) + 0.5;
 
+          // Subtle natural sky-cool shadow depth & clean sunlit neutral-warm highlights (no heavy magenta cast)
+          float shadowMask = clamp(1.0 - luma * 1.9, 0.0, 1.0);
+          float highMask = clamp((luma - 0.42) * 1.5, 0.0, 1.0);
+          col += shadowMask * vec3(0.003, 0.006, 0.012);
+          col *= mix(vec3(1.0), vec3(1.022, 1.012, 0.992), highMask);
+
+          // Crisp daylight specular clarity on Cinematic tier
+          if (uHighQuality > 0.5) {
+            float specLift = smoothstep(0.66, 1.0, luma);
+            col += specLift * vec3(0.022, 0.020, 0.014);
+          }
+
+          // Slow-Motion Tactical Focus Rim Tint
           float dist = distance(vUv, vec2(0.5));
-          col *= mix(1.0, smoothstep(1.16, 0.38, dist), uVignette);
+          if (uFocusAmount > 0.01) {
+            float rim = smoothstep(0.28, 0.82, dist);
+            col = mix(col, col * vec3(0.84, 0.98, 1.12) + vec3(0.0, 0.02, 0.05), rim * uFocusAmount * 0.65);
+          }
 
+          col *= mix(1.0, smoothstep(1.25, 0.42, dist), uVignette + uFocusAmount * 0.18);
           gl_FragColor = vec4(max(col, 0.0), baseTex.a);
         }
       `,

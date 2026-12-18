@@ -3,6 +3,7 @@ import {
   ArrowDownLeft,
   ArrowUpRight,
   Bookmark,
+  Car,
   Check,
   CheckCheck,
   ChevronDown,
@@ -15,6 +16,7 @@ import {
   Crosshair,
   Film,
   FolderOpen,
+  Headphones,
   Heart,
   Maximize2,
   MessageCircle,
@@ -30,15 +32,21 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  ShieldOff,
   Sun,
   Sunset,
   Trash2,
+  TrendingDown,
+  TrendingUp,
+  Users,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { GameEngine } from '../game/GameEngine';
 import {
+  AVENGERS_SUIT_CATALOG,
+  AvengersSuitId,
   CameraMode,
   GraphicsQuality,
   HUDSnapshot,
@@ -590,12 +598,19 @@ const APP_LIST: {
 const DOCK_APP_IDS: Exclude<DuoAppId, 'home'>[] = ['browser', 'whatsapp', 'youtube', 'instagram'];
 
 const SUMMON_FLEET = [
+  'apex_mach10000',
+  'apex_mach1000',
+  'lamborghini_revuelto',
+  'lamborghini_huracan',
+  'rolls_royce_phantom',
+  'ksrtc_bus',
+  'commercial_airliner',
+  'drift_skyline',
   'activa_scooter',
   'ducati_superbike',
   'royal_cruiser',
   'dirt_motocross',
   'gt3_track',
-  'drift_skyline',
   'hyper_f1',
   'g_wagon_lux',
   'classic_roadster',
@@ -621,12 +636,18 @@ const PAINT_SWATCHES = [
 ];
 
 const MAP_LANDMARKS = [
+  { label: 'Avengers Tower', x: 395, z: -490 },
+  { label: 'Titan Battle Arena', x: 665, z: -255 },
+  { label: 'Central Rail Station', x: -95, z: -248 },
+  { label: 'Kochi Rail Station', x: 1180, z: -165 },
+  { label: 'Yacht Marina', x: 224, z: 65 },
+  { label: 'Solana Intl Airport', x: -20, z: 355 },
+  { label: '10,000 KM/H Track', x: -2380, z: -8400 },
+  { label: 'BJP Shop, Kerala', x: 1286, z: -70 },
+  { label: 'Fort Kochi, Kerala', x: 1195, z: -48 },
+  { label: 'Burj Khalifa', x: 220, z: -412 },
+  { label: 'Pro Drift Arena', x: 840, z: -720 },
   { label: 'Downtown', x: 0, z: -20 },
-  { label: 'Emerald Cay', x: 382, z: 24 },
-  { label: 'North Canyon', x: 0, z: -480 },
-  { label: 'Beachfront', x: 164, z: 32 },
-  { label: 'Airport', x: 0, z: 320 },
-  { label: 'Pinecrest', x: -320, z: -90 },
 ];
 
 /* ---------- Realistic Hands Holding the Foldable iPhone Duo ---------- */
@@ -1108,7 +1129,7 @@ function DuoInstagramApp({
   onAddCommentPost: (id: string, text: string) => void;
 }) {
   const [composing, setComposing] = useState(false);
-  const [tab, setTab] = useState<'feed' | 'reels'>('reels');
+  const [tab, setTab] = useState<'feed' | 'reels'>('feed');
   const [activeStoryIdx, setActiveStoryIdx] = useState<number | null>(null);
   const [activeReelIdx, setActiveReelIdx] = useState(0);
   const [likedReels, setLikedReels] = useState<string[]>([]);
@@ -1322,7 +1343,7 @@ function DuoInstagramApp({
 
             {/* Top Reels Indicator + Up/Down Switchers */}
             <div className="pointer-events-none absolute top-2 left-2 right-2 flex items-center justify-between">
-              <span className="px-2 py-0.5 rounded-full bg-black/65 backdrop-blur-sm text-[9px] font-bold text-white flex items-center gap-1">
+              <span className="px-2 py-0.5 rounded-full bg-black/80 text-[9px] font-bold text-white flex items-center gap-1">
                 <Film className="w-2.5 h-2.5 text-pink-400" />
                 <span>
                   Reel {activeReelIdx + 1}/{INSTAGRAM_REELS.length}
@@ -1767,34 +1788,72 @@ function DuoMapsApp({
           onClick={handleMapClick}
           className="w-full h-full object-cover cursor-crosshair block"
         />
-        <div className="pointer-events-none absolute top-2 left-2 rounded-md bg-zinc-950/80 backdrop-blur-md px-2 py-0.5 text-[9px] font-mono-tabular text-zinc-300 border border-white/10">
+        <div className="pointer-events-none absolute top-2 left-2 rounded-md bg-zinc-950/92 px-2 py-0.5 text-[9px] font-mono-tabular text-zinc-300 border border-white/10">
           {Math.round(hud.playerX)}, {Math.round(hud.playerZ)}
         </div>
         {hud.customWaypoint && (
-          <div className="pointer-events-none absolute bottom-2 left-2 right-2 rounded-lg bg-zinc-950/85 backdrop-blur-md px-2.5 py-1.5 border border-sky-400/35 flex items-center justify-between text-[10px]">
-            <span className="text-sky-300 font-medium truncate flex items-center gap-1">
+          <div className="absolute bottom-2 left-2 right-2 rounded-lg bg-zinc-950/94 px-2.5 py-1.5 border border-sky-400/35 flex items-center justify-between gap-2 text-[10px]">
+            <span className="text-sky-300 font-medium truncate flex items-center gap-1 min-w-0">
               <Navigation className="w-3 h-3 shrink-0" />
-              {hud.customWaypoint.label}
+              <span className="truncate">{hud.customWaypoint.label}</span>
             </span>
-            <span className="font-mono-tabular text-zinc-300 shrink-0 ml-2">
-              {Math.round(Math.hypot(hud.playerX - hud.customWaypoint.x, hud.playerZ - hud.customWaypoint.z))}m
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <span className="font-mono-tabular text-zinc-300">
+                {Math.round(Math.hypot(hud.playerX - hud.customWaypoint.x, hud.playerZ - hud.customWaypoint.z))}m
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  engine.startAutoDriveToWaypoint(
+                    hud.customWaypoint!.x,
+                    hud.customWaypoint!.z,
+                    hud.customWaypoint!.label
+                  )
+                }
+                className="px-1.5 py-0.5 rounded bg-amber-400 hover:bg-amber-300 text-zinc-950 font-bold text-[9px] uppercase tracking-wider"
+              >
+                Hyper-Drive
+              </button>
+            </div>
           </div>
         )}
       </div>
 
       {!compact && (
-        <div className="flex flex-wrap gap-1">
-          {MAP_LANDMARKS.map((lm) => (
-            <button
-              key={lm.label}
-              type="button"
-              onClick={() => engine.setWaypoint(lm.x, lm.z, lm.label)}
-              className="px-2 py-1 rounded-md bg-white/7 hover:bg-white/14 text-[10px] text-zinc-200 border border-white/10 transition-colors"
-            >
-              {lm.label}
-            </button>
-          ))}
+        <div className="space-y-1.5">
+          <div className="flex flex-wrap gap-1">
+            {MAP_LANDMARKS.map((lm) => (
+              <button
+                key={lm.label}
+                type="button"
+                onClick={() => engine.setWaypoint(lm.x, lm.z, lm.label)}
+                className="px-2 py-1 rounded-md bg-white/7 hover:bg-white/14 text-[10px] text-zinc-200 border border-white/10 transition-colors"
+              >
+                {lm.label}
+              </button>
+            ))}
+          </div>
+          <div className="rounded-lg bg-cyan-950/50 border border-cyan-400/30 p-1.5 space-y-1">
+            <div className="flex items-center justify-between text-[9px] text-cyan-200 font-semibold uppercase tracking-wider">
+              <span className="flex items-center gap-1">
+                <Car className="w-3 h-3 text-cyan-400" />
+                Solana Ride-Share Fast Travel
+              </span>
+              <span className="font-mono-tabular text-amber-300">$120 / ride</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              {MAP_LANDMARKS.slice(0, 9).map((lm) => (
+                <button
+                  key={`ride_${lm.label}`}
+                  type="button"
+                  onClick={() => engine.bookRideShare(lm.x, lm.z, lm.label, 120)}
+                  className="px-1.5 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/35 border border-cyan-400/30 text-[9px] font-medium text-cyan-100 truncate"
+                >
+                  {lm.label.split(',')[0]}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       )}
     </div>
@@ -1830,6 +1889,89 @@ function DuoCameraApp({
     };
   }, [engine, lens, zoom]);
 
+  const drawFilterOverlay = (ctx: CanvasRenderingContext2D, dw: number, dh: number, activeFilter: PhotoFilterId) => {
+    if (activeFilter === 'neon_shades') {
+      // Silly futuristic Vice City neon shutter shades centered in frame
+      ctx.save();
+      const cx = dw * 0.5;
+      const cy = dh * 0.42;
+      ctx.strokeStyle = '#ff2a85';
+      ctx.fillStyle = 'rgba(0, 229, 255, 0.42)';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.roundRect(cx - 72, cy - 16, 62, 30, 8);
+      ctx.roundRect(cx + 10, cy - 16, 62, 30, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(cx - 10, cy - 4);
+      ctx.lineTo(cx + 10, cy - 4);
+      ctx.stroke();
+      ctx.strokeStyle = '#00e5ff';
+      ctx.lineWidth = 2;
+      for (let i = -10; i <= 10; i += 6) {
+        ctx.beginPath();
+        ctx.moveTo(cx - 68, cy + i);
+        ctx.lineTo(cx - 14, cy + i);
+        ctx.moveTo(cx + 14, cy + i);
+        ctx.lineTo(cx + 68, cy + i);
+        ctx.stroke();
+      }
+      ctx.restore();
+    } else if (activeFilter === 'crown') {
+      ctx.save();
+      const cx = dw * 0.5;
+      const cy = dh * 0.24;
+      ctx.fillStyle = '#facc15';
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(cx - 46, cy + 20);
+      ctx.lineTo(cx - 52, cy - 18);
+      ctx.lineTo(cx - 20, cy + 2);
+      ctx.lineTo(cx, cy - 28);
+      ctx.lineTo(cx + 20, cy + 2);
+      ctx.lineTo(cx + 52, cy - 18);
+      ctx.lineTo(cx + 46, cy + 20);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ec4899';
+      ctx.beginPath();
+      ctx.arc(cx, cy + 4, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    } else if (activeFilter === 'vice_vhs') {
+      ctx.save();
+      ctx.fillStyle = 'rgba(236, 72, 153, 0.12)';
+      ctx.fillRect(0, 0, dw, dh);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+      for (let y = 0; y < dh; y += 4) {
+        ctx.fillRect(0, y, dw, 1.5);
+      }
+      ctx.font = 'bold 12px monospace';
+      ctx.fillStyle = '#22d3ee';
+      ctx.fillText(`REC ● VICE CAM 1986  ${hud.timeFormatted}`, 12, dh - 14);
+      ctx.restore();
+    } else if (activeFilter === 'comic') {
+      ctx.save();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 8;
+      ctx.strokeRect(4, 4, dw - 8, dh - 8);
+      ctx.fillStyle = '#ef4444';
+      ctx.strokeStyle = '#09090b';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(dw - 96, 14, 82, 28, 6);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = 'bold 14px sans-serif';
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText('SOLANA!', dw - 88, 33);
+      ctx.restore();
+    }
+  };
+
   useEffect(() => {
     if (showGallery) return;
     let raf = 0;
@@ -1855,13 +1997,14 @@ function DuoCameraApp({
             sy = (src.height - sh) * 0.5;
           }
           ctx.drawImage(src, sx, sy, sw, sh, 0, 0, dw, dh);
+          drawFilterOverlay(ctx, dw, dh, filter);
         }
       }
       raf = requestAnimationFrame(draw);
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [engine, showGallery]);
+  }, [engine, showGallery, filter, hud.timeFormatted]);
 
   const filterCss =
     filter === 'golden'
@@ -1870,10 +2013,18 @@ function DuoCameraApp({
       ? 'contrast(1.12) saturate(0.88)'
       : filter === 'noir'
       ? 'grayscale(1) contrast(1.14)'
+      : filter === 'vice_vhs'
+      ? 'saturate(1.38) contrast(1.08) hue-rotate(-8deg)'
+      : filter === 'comic'
+      ? 'saturate(1.45) contrast(1.22)'
       : 'none';
 
   const handleCapture = () => {
-    const dataUrl = engine.capturePhotoDataUrl();
+    let dataUrl = engine.capturePhotoDataUrl();
+    const vf = viewfinderRef.current;
+    if (vf && (filter === 'neon_shades' || filter === 'crown' || filter === 'vice_vhs' || filter === 'comic')) {
+      dataUrl = vf.toDataURL('image/jpeg', 0.9);
+    }
     setFlash(true);
     window.setTimeout(() => setFlash(false), 140);
     onAddPhoto({
@@ -1930,21 +2081,33 @@ function DuoCameraApp({
     );
   }
 
+  const filterList: { id: PhotoFilterId; label: string }[] = [
+    { id: 'natural', label: 'Raw' },
+    { id: 'neon_shades', label: 'Shades' },
+    { id: 'crown', label: 'Crown' },
+    { id: 'vice_vhs', label: 'VHS' },
+    { id: 'comic', label: 'Comic' },
+    { id: 'golden', label: 'Gold' },
+    { id: 'noir', label: 'Noir' },
+  ];
+
   return (
-    <div className="flex flex-col h-full gap-2">
+    <div className="flex flex-col h-full gap-1.5">
       <div className="flex items-center justify-between text-[10px] text-zinc-300">
-        <span className="font-semibold tracking-wide uppercase">Dual Fusion 48MP</span>
-        <div className="flex items-center gap-1">
-          {(['natural', 'golden', 'cinema', 'noir'] as const).map((f) => (
+        <span className="font-semibold tracking-wide uppercase">
+          {lens === 'selfie' ? 'Selfie AR' : 'Dual Fusion'}
+        </span>
+        <div className="flex items-center gap-1 overflow-x-auto max-w-[195px]">
+          {filterList.map((f) => (
             <button
-              key={f}
+              key={f.id}
               type="button"
-              onClick={() => setFilter(f)}
-              className={`px-1.5 py-0.5 rounded text-[9px] capitalize transition-colors ${
-                filter === f ? 'bg-amber-400 text-zinc-950 font-semibold' : 'bg-white/8 text-zinc-300'
+              onClick={() => setFilter(f.id)}
+              className={`px-1.5 py-0.5 rounded text-[9px] shrink-0 transition-colors ${
+                filter === f.id ? 'bg-amber-400 text-zinc-950 font-semibold' : 'bg-white/8 text-zinc-300'
               }`}
             >
-              {f}
+              {f.label}
             </button>
           ))}
         </div>
@@ -1968,7 +2131,7 @@ function DuoCameraApp({
         </div>
         {flash && <div className="pointer-events-none absolute inset-0 bg-white/85" />}
 
-        <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1 rounded-full bg-black/70 backdrop-blur-md p-1 border border-white/15">
+        <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1 rounded-full bg-black/85 p-1 border border-white/15">
           {([0.5, 1, 2] as const).map((z) => (
             <button
               key={z}
@@ -2120,21 +2283,36 @@ function DuoGarageApp({ hud, engine }: { hud: HUDSnapshot; engine: GameEngine })
             {SUMMON_FLEET.map((specId) => {
               const spec = VEHICLE_CATALOG[specId];
               if (!spec) return null;
+              const isMach = spec.id === 'apex_mach10000' || spec.id === 'apex_mach1000';
+              const topLabel =
+                spec.id === 'apex_mach10000'
+                  ? '10,000 km/h (Nitro)'
+                  : `${Math.round(spec.topSpeed * 3.6)} km/h`;
               return (
                 <div
                   key={spec.id}
-                  className="rounded-xl bg-white/6 border border-white/10 p-2.5 flex items-center justify-between gap-2"
+                  className={`rounded-xl border p-2.5 flex items-center justify-between gap-2 ${
+                    isMach
+                      ? 'bg-cyan-950/60 border-cyan-400/50'
+                      : 'bg-white/6 border-white/10'
+                  }`}
                 >
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-white truncate">{spec.name}</div>
+                    <div className={`text-xs font-semibold truncate ${isMach ? 'text-cyan-200' : 'text-white'}`}>
+                      {spec.name}
+                    </div>
                     <div className="text-[10px] text-zinc-400 capitalize">
-                      {spec.category} · Top {Math.round(spec.topSpeed * 3.6)} km/h
+                      {spec.category} · Top {topLabel}
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={() => handleSummon(spec.id)}
-                    className="px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[10px] font-bold shrink-0"
+                    className={`px-2.5 py-1 rounded-md text-[10px] font-bold shrink-0 ${
+                      isMach
+                        ? 'bg-cyan-400 hover:bg-cyan-300 text-zinc-950'
+                        : 'bg-amber-400 hover:bg-amber-300 text-zinc-950'
+                    }`}
                   >
                     Summon
                   </button>
@@ -2239,102 +2417,276 @@ function DuoMissionsApp({ hud, engine }: { hud: HUDSnapshot; engine: GameEngine 
 
 function DuoWalletApp({ hud, engine }: { hud: HUDSnapshot; engine: GameEngine }) {
   const [, setTick] = useState(0);
+  const [subTab, setSubTab] = useState<'bank' | 'stocks'>('bank');
   const pendingIncome = Math.floor(engine.economy.pendingPropertyIncome);
+  const portfolioVal = engine.economy.getPortfolioValue();
 
   return (
-    <div className="flex flex-col h-full gap-2.5">
-      {/* Premium Titanium Card */}
-      <div className="rounded-2xl p-3 bg-gradient-to-br from-emerald-800 via-teal-900 to-zinc-950 border border-emerald-400/30 shadow-lg">
-        <div className="flex items-center justify-between text-[9px] uppercase tracking-widest text-emerald-200/80">
-          <span>Solana National Bank</span>
-          <span>Duo Pay</span>
-        </div>
-        <div className="font-mono-tabular text-xl font-bold text-white mt-1">
-          ${hud.bankBalance.toLocaleString()}
-        </div>
-        <div className="mt-1.5 flex items-center justify-between text-[10px] text-emerald-100/85 font-mono-tabular">
-          <span>Cash: ${hud.wallet.toLocaleString()}</span>
-          {hud.dirtyLoot > 0 && <span className="text-amber-300">Loot: ${hud.dirtyLoot.toLocaleString()}</span>}
-        </div>
-      </div>
-
-      {/* Quick Transfer Buttons */}
-      <div className="grid grid-cols-2 gap-1.5">
+    <div className="flex flex-col h-full gap-2">
+      {/* Sub-navigation: Bank vs Live Stock & Crypto Exchange */}
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-white/6 border border-white/10 shrink-0">
         <button
           type="button"
-          onClick={() => {
-            engine.bankDeposit(Math.min(1000, hud.wallet));
-            setTick((t) => t + 1);
-          }}
-          className="py-1.5 px-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-[10px] font-semibold text-emerald-200 flex items-center justify-center gap-1"
+          onClick={() => setSubTab('bank')}
+          className={`py-1 rounded-md text-[10px] font-semibold transition-colors ${
+            subTab === 'bank' ? 'bg-emerald-500 text-zinc-950' : 'text-zinc-300 hover:text-white'
+          }`}
         >
-          <ArrowDownLeft className="w-3.5 h-3.5" />
-          <span>Deposit $1k</span>
+          Solana Bank
         </button>
         <button
           type="button"
-          onClick={() => {
-            engine.bankWithdraw(Math.min(1000, hud.bankBalance));
-            setTick((t) => t + 1);
-          }}
-          className="py-1.5 px-2 rounded-lg bg-white/10 hover:bg-white/18 border border-white/15 text-[10px] font-semibold text-white flex items-center justify-center gap-1"
+          onClick={() => setSubTab('stocks')}
+          className={`py-1 rounded-md text-[10px] font-semibold transition-colors ${
+            subTab === 'stocks' ? 'bg-cyan-400 text-zinc-950' : 'text-zinc-300 hover:text-white'
+          }`}
         >
-          <ArrowUpRight className="w-3.5 h-3.5" />
-          <span>Withdraw $1k</span>
+          Stocks & Crypto
         </button>
       </div>
 
-      {pendingIncome > 0 && (
-        <button
-          type="button"
-          onClick={() => {
-            engine.collectPropertyIncome();
-            setTick((t) => t + 1);
-          }}
-          className="w-full py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[10px] font-bold"
-        >
-          Collect Property Dividends (+${pendingIncome.toLocaleString()})
-        </button>
-      )}
-
-      {/* Recent Ledger */}
-      <div className="flex-1 overflow-y-auto space-y-1 pr-0.5">
-        <div className="text-[9px] uppercase tracking-wider text-zinc-400">Recent Activity</div>
-        {engine.economy.transactions.slice(0, 8).map((tx) => (
-          <div
-            key={tx.id}
-            className="rounded-lg bg-white/5 border border-white/8 px-2 py-1.5 flex items-center justify-between gap-2 text-[10px]"
-          >
-            <div className="min-w-0">
-              <div className="text-zinc-200 truncate">{tx.description}</div>
-              <div className="text-[9px] text-zinc-500 font-mono-tabular">{tx.timestamp}</div>
+      {subTab === 'bank' ? (
+        <>
+          {/* Premium Titanium Card */}
+          <div className="rounded-2xl p-3 bg-gradient-to-br from-emerald-800 via-teal-900 to-zinc-950 border border-emerald-400/30 shadow-lg shrink-0">
+            <div className="flex items-center justify-between text-[9px] uppercase tracking-widest text-emerald-200/80">
+              <span>Solana National Bank</span>
+              <span>Duo Pay</span>
             </div>
-            <span
-              className={`font-mono-tabular font-semibold shrink-0 ${
-                tx.type === 'purchase' || tx.type === 'fine' || tx.type === 'withdraw'
-                  ? 'text-rose-300'
-                  : 'text-emerald-400'
-              }`}
-            >
-              {tx.type === 'purchase' || tx.type === 'fine' || tx.type === 'withdraw' ? '-' : '+'}$
-              {tx.amount.toLocaleString()}
-            </span>
+            <div className="font-mono-tabular text-xl font-bold text-white mt-1">
+              ${hud.bankBalance.toLocaleString()}
+            </div>
+            <div className="mt-1.5 flex items-center justify-between text-[10px] text-emerald-100/85 font-mono-tabular">
+              <span>Cash: ${hud.wallet.toLocaleString()}</span>
+              {portfolioVal > 0 && <span className="text-cyan-300">Stocks: ${portfolioVal.toLocaleString()}</span>}
+            </div>
           </div>
-        ))}
-      </div>
+
+          {/* Quick Transfer Buttons */}
+          <div className="grid grid-cols-2 gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                engine.bankDeposit(Math.min(1000, hud.wallet));
+                setTick((t) => t + 1);
+              }}
+              className="py-1.5 px-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-[10px] font-semibold text-emerald-200 flex items-center justify-center gap-1"
+            >
+              <ArrowDownLeft className="w-3.5 h-3.5" />
+              <span>Deposit $1k</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                engine.bankWithdraw(Math.min(1000, hud.bankBalance));
+                setTick((t) => t + 1);
+              }}
+              className="py-1.5 px-2 rounded-lg bg-white/10 hover:bg-white/18 border border-white/15 text-[10px] font-semibold text-white flex items-center justify-center gap-1"
+            >
+              <ArrowUpRight className="w-3.5 h-3.5" />
+              <span>Withdraw $1k</span>
+            </button>
+          </div>
+
+          {/* Tier-3 Safehouse Cash Vault & Sheru Syndicate Laundering */}
+          <div className="rounded-xl bg-amber-950/35 border border-amber-400/30 p-2 space-y-1.5 shrink-0">
+            <div className="flex items-center justify-between text-[10px]">
+              <span className="font-semibold text-amber-200">Safehouse Cash Vault</span>
+              <span className="font-mono-tabular font-bold text-amber-300">
+                ${hud.vaultCash.toLocaleString()}
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  engine.depositToVault(Math.min(1000, hud.wallet));
+                  setTick((t) => t + 1);
+                }}
+                className="py-1 rounded-md bg-white/10 hover:bg-white/20 text-[9px] font-semibold text-zinc-100"
+              >
+                +$1k Stash
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  engine.withdrawFromVault(Math.min(1000, hud.vaultCash));
+                  setTick((t) => t + 1);
+                }}
+                className="py-1 rounded-md bg-white/10 hover:bg-white/20 text-[9px] font-semibold text-zinc-100"
+              >
+                -$1k Pull
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  engine.launderVaultWithSheru();
+                  setTick((t) => t + 1);
+                }}
+                className="py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-[9px] font-bold text-zinc-950"
+              >
+                Sheru Launder
+              </button>
+            </div>
+          </div>
+
+          {pendingIncome > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                engine.collectPropertyIncome();
+                setTick((t) => t + 1);
+              }}
+              className="w-full py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[10px] font-bold shrink-0"
+            >
+              Collect Property Dividends (+${pendingIncome.toLocaleString()})
+            </button>
+          )}
+
+          {/* Recent Ledger */}
+          <div className="flex-1 overflow-y-auto space-y-1 pr-0.5">
+            <div className="text-[9px] uppercase tracking-wider text-zinc-400">Recent Activity</div>
+            {engine.economy.transactions.slice(0, 8).map((tx) => (
+              <div
+                key={tx.id}
+                className="rounded-lg bg-white/5 border border-white/8 px-2 py-1.5 flex items-center justify-between gap-2 text-[10px]"
+              >
+                <div className="min-w-0">
+                  <div className="text-zinc-200 truncate">{tx.description}</div>
+                  <div className="text-[9px] text-zinc-500 font-mono-tabular">{tx.timestamp}</div>
+                </div>
+                <span
+                  className={`font-mono-tabular font-semibold shrink-0 ${
+                    tx.type === 'purchase' || tx.type === 'fine' || tx.type === 'withdraw'
+                      ? 'text-rose-300'
+                      : 'text-emerald-400'
+                  }`}
+                >
+                  {tx.type === 'purchase' || tx.type === 'fine' || tx.type === 'withdraw' ? '-' : '+'}$
+                  {tx.amount.toLocaleString()}
+                </span>
+              </div>
+            ))}
+          </div>
+        </>
+      ) : (
+        <div className="flex-1 min-h-0 flex flex-col gap-1.5">
+          <div className="rounded-xl bg-cyan-950/45 border border-cyan-400/30 px-2.5 py-2 flex items-center justify-between shrink-0">
+            <div>
+              <div className="text-[9px] uppercase tracking-wider text-cyan-300">Portfolio Value</div>
+              <div className="font-mono-tabular text-base font-bold text-white">${portfolioVal.toLocaleString()}</div>
+            </div>
+            <div className="text-right text-[9px] text-zinc-300 max-w-[130px] leading-tight">
+              Wreck rival company vehicles on the street to swing markets!
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5">
+            {engine.economy.stocks.map((st) => {
+              const up = st.changePct >= 0;
+              return (
+                <div
+                  key={st.symbol}
+                  className="rounded-xl bg-white/6 border border-white/10 p-2 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-bold text-white font-mono-tabular">{st.symbol}</span>
+                        <span className="text-[9px] text-zinc-400 truncate">{st.name}</span>
+                      </div>
+                      <div className="text-[9px] text-zinc-400">
+                        Held: <span className="text-zinc-200 font-mono-tabular">{st.sharesOwned}</span> · {st.sector}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-mono-tabular text-xs font-bold text-white">${st.price.toFixed(0)}</div>
+                      <div
+                        className={`text-[9px] font-mono-tabular font-semibold flex items-center justify-end gap-0.5 ${
+                          up ? 'text-emerald-400' : 'text-rose-400'
+                        }`}
+                      >
+                        {up ? <TrendingUp className="w-2.5 h-2.5" /> : <TrendingDown className="w-2.5 h-2.5" />}
+                        {up ? '+' : ''}
+                        {st.changePct.toFixed(1)}%
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        engine.buyStock(st.symbol, 1);
+                        setTick((t) => t + 1);
+                      }}
+                      className="py-1 rounded-md bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/35 text-[9.5px] font-bold text-emerald-200"
+                    >
+                      Buy 1
+                    </button>
+                    <button
+                      type="button"
+                      disabled={st.sharesOwned <= 0}
+                      onClick={() => {
+                        engine.sellStock(st.symbol, 1);
+                        setTick((t) => t + 1);
+                      }}
+                      className="py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/35 disabled:opacity-35 border border-rose-400/35 text-[9.5px] font-bold text-rose-200"
+                    >
+                      Sell 1
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-/* ---------- 8. Music & Live Radio App ---------- */
+/* ---------- 8. Music & Live Radio App (with On-Foot Headphones) ---------- */
 
 function DuoMusicApp({ hud, engine }: { hud: HUDSnapshot; engine: GameEngine }) {
   const current = RADIO_STATIONS.find((s) => s.id === hud.radioStationId) || RADIO_STATIONS[0];
   const playing = current.id !== 'off';
 
   return (
-    <div className="flex flex-col h-full gap-2.5">
-      <div className="rounded-2xl p-3 bg-gradient-to-br from-rose-700/80 via-pink-900/70 to-zinc-950 border border-rose-400/30">
+    <div className="flex flex-col h-full gap-2">
+      {/* Sheru Bhai Official Web Song Control Card (YouTube subIH0nmUug) */}
+      <div className="rounded-2xl p-2.5 bg-gradient-to-br from-amber-950/90 via-zinc-950 to-zinc-950 border border-amber-400/50 shrink-0 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <img
+            src="/assets/aistudio/image_9d462f33.png"
+            alt="Sheru Bhai"
+            className="w-8 h-8 rounded-lg object-cover object-top border border-amber-400/80 shrink-0"
+          />
+          <div className="min-w-0">
+            <div className="font-gta text-sm tracking-wider text-amber-300 leading-none truncate">
+              SHERU BHAI TRACK
+            </div>
+            <div className="text-[9px] text-zinc-400 truncate mt-0.5">Official Track · [F8] Toggle</div>
+          </div>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => engine.triggerSheruWebSong()}
+            className="px-2 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-zinc-950 text-[10px] font-bold cursor-pointer"
+          >
+            Play
+          </button>
+          <button
+            type="button"
+            onClick={() => engine.stopSheruWebSong()}
+            className="px-2 py-1 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-[10px] font-semibold cursor-pointer"
+          >
+            Stop
+          </button>
+        </div>
+      </div>
+
+      <div className="rounded-2xl p-3 bg-gradient-to-br from-rose-700/80 via-pink-900/70 to-zinc-950 border border-rose-400/30 shrink-0">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-[10px] text-rose-200 uppercase tracking-wider font-semibold">
             <Radio className="w-3.5 h-3.5" />
@@ -2360,6 +2712,23 @@ function DuoMusicApp({ hud, engine }: { hud: HUDSnapshot; engine: GameEngine }) 
           {current.bpm > 0 && <span className="font-mono-tabular">{current.bpm} BPM</span>}
         </div>
       </div>
+
+      {/* Wireless Headphones Toggle for On-Foot Listening */}
+      <button
+        type="button"
+        onClick={() => engine.toggleHeadphones()}
+        className={`w-full rounded-xl px-2.5 py-2 border flex items-center justify-between text-[10px] font-semibold transition-colors shrink-0 ${
+          hud.headphonesOn
+            ? 'bg-cyan-500/20 border-cyan-400/50 text-cyan-200'
+            : 'bg-white/6 border-white/10 text-zinc-300 hover:bg-white/12'
+        }`}
+      >
+        <span className="flex items-center gap-1.5">
+          <Headphones className="w-3.5 h-3.5" />
+          <span>On-Foot Headphones</span>
+        </span>
+        <span className="font-mono-tabular uppercase">{hud.headphonesOn ? 'ON' : 'OFF'}</span>
+      </button>
 
       <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5">
         {RADIO_STATIONS.map((st) => {
@@ -2395,16 +2764,25 @@ function DuoMusicApp({ hud, engine }: { hud: HUDSnapshot; engine: GameEngine }) 
 /* ---------- 9. Weather & Sky Control App ---------- */
 
 function DuoWeatherApp({ hud, engine }: { hud: HUDSnapshot; engine: GameEngine }) {
-  const tempF = hud.weather === 'rain' ? 64 : hud.weather === 'cloudy' ? 69 : hud.timeOfDay > 19 || hud.timeOfDay < 6 ? 63 : 76;
+  const tempF =
+    hud.weather === 'tornado' || hud.weather === 'hurricane'
+      ? 61
+      : hud.weather === 'tropical_storm' || hud.weather === 'rain'
+      ? 65
+      : hud.weather === 'cloudy'
+      ? 70
+      : hud.timeOfDay > 19 || hud.timeOfDay < 6
+      ? 64
+      : 78;
 
   return (
-    <div className="flex flex-col h-full gap-2.5">
-      <div className="rounded-2xl p-3 bg-gradient-to-br from-sky-600/85 via-blue-800/80 to-slate-950 border border-sky-300/30">
+    <div className="flex flex-col h-full gap-2 overflow-y-auto pr-0.5">
+      <div className="rounded-2xl p-3 bg-gradient-to-br from-sky-600/85 via-blue-800/80 to-slate-950 border border-sky-300/30 shrink-0">
         <div className="text-[10px] text-sky-100/85 font-medium truncate">{hud.districtName}</div>
         <div className="flex items-end justify-between mt-1">
           <div className="font-display text-3xl font-bold text-white leading-none">{tempF}°</div>
           <div className="text-right">
-            <div className="text-xs font-semibold text-white capitalize">{hud.weather}</div>
+            <div className="text-xs font-semibold text-white">{hud.activeWeatherLabel}</div>
             <div className="text-[10px] font-mono-tabular text-sky-200">{hud.timeFormatted}</div>
           </div>
         </div>
@@ -2460,28 +2838,36 @@ function DuoWeatherApp({ hud, engine }: { hud: HUDSnapshot; engine: GameEngine }
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-1.5 pt-1">
-        {(
-          [
-            { id: 'clear', label: 'Clear', Icon: Sun },
-            { id: 'cloudy', label: 'Cloudy', Icon: Cloud },
-            { id: 'rain', label: 'Rain', Icon: CloudRain },
-          ] as const
-        ).map(({ id, label, Icon }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => engine.setWeather(id)}
-            className={`py-1.5 rounded-lg border text-[10px] font-semibold flex items-center justify-center gap-1 ${
-              hud.weather === id
-                ? 'bg-sky-500 text-zinc-950 border-sky-400'
-                : 'bg-white/6 text-zinc-200 border-white/10 hover:bg-white/12'
-            }`}
-          >
-            <Icon className="w-3 h-3" />
-            <span>{label}</span>
-          </button>
-        ))}
+      <div className="space-y-1">
+        <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+          Extreme Leonida Weather
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          {(
+            [
+              { id: 'clear', label: 'Clear', Icon: Sun },
+              { id: 'cloudy', label: 'Cloudy', Icon: Cloud },
+              { id: 'rain', label: 'Rain', Icon: CloudRain },
+              { id: 'tropical_storm', label: 'Storm', Icon: CloudRain },
+              { id: 'hurricane', label: 'Hurricane', Icon: CloudRain },
+              { id: 'tornado', label: 'Tornado', Icon: RefreshCw },
+            ] as const
+          ).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => engine.setWeather(id)}
+              className={`py-1.5 rounded-lg border text-[9.5px] font-semibold flex items-center justify-center gap-1 ${
+                hud.weather === id
+                  ? 'bg-sky-500 text-zinc-950 border-sky-400'
+                  : 'bg-white/6 text-zinc-200 border-white/10 hover:bg-white/12'
+              }`}
+            >
+              <Icon className="w-3 h-3 shrink-0" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );
@@ -2506,21 +2892,21 @@ function DuoSettingsApp({ hud, engine }: { hud: HUDSnapshot; engine: GameEngine 
         <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 mb-1.5">
           Graphics Quality
         </div>
-        <div className="grid grid-cols-4 gap-1">
-          {(['low', 'medium', 'high', 'ultra'] as GraphicsQuality[]).map((q) => {
+        <div className="grid grid-cols-5 gap-1">
+          {(['low', 'medium', 'high', 'ultra', 'cinematic'] as GraphicsQuality[]).map((q) => {
             const active = !settings.lowPerformanceMode && settings.graphicsQuality === q;
             return (
               <button
                 key={q}
                 type="button"
                 onClick={() => apply({ ...settings, graphicsQuality: q, lowPerformanceMode: q === 'low' })}
-                className={`py-1.5 rounded-lg text-[10px] font-semibold uppercase border transition-colors ${
+                className={`py-1.5 rounded-lg text-[9.5px] font-semibold uppercase border transition-colors ${
                   active
                     ? 'bg-amber-400 text-zinc-950 border-amber-300'
                     : 'bg-white/6 text-zinc-300 border-white/10 hover:bg-white/12'
                 }`}
               >
-                {q}
+                {q === 'cinematic' ? '4K' : q === 'medium' ? 'Med' : q}
               </button>
             );
           })}
@@ -2589,6 +2975,91 @@ function DuoSettingsApp({ hud, engine }: { hud: HUDSnapshot; engine: GameEngine 
             }
             className="w-full accent-amber-400"
           />
+        </div>
+      </div>
+
+      {/* Leonida Life, Body RPG & Side Activities */}
+      <div className="pt-2 border-t border-white/10 space-y-2">
+        <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+          <span>Leonida Life & RPG</span>
+          <span className="font-mono-tabular text-zinc-300">{hud.criminalTier}</span>
+        </div>
+        <div className="grid grid-cols-2 gap-1 text-[9.5px] font-mono-tabular text-zinc-300">
+          <div className="rounded-lg bg-white/6 px-2 py-1 flex justify-between">
+            <span className="text-zinc-400">Muscle</span>
+            <span className="text-emerald-300">{Math.round(hud.muscle)}%</span>
+          </div>
+          <div className="rounded-lg bg-white/6 px-2 py-1 flex justify-between">
+            <span className="text-zinc-400">Weight</span>
+            <span className="text-zinc-100">{Math.round(hud.weight)}%</span>
+          </div>
+          <div className="rounded-lg bg-white/6 px-2 py-1 flex justify-between">
+            <span className="text-zinc-400">Fatigue</span>
+            <span className={hud.fatigue > 65 ? 'text-rose-300' : 'text-sky-300'}>{Math.round(hud.fatigue)}%</span>
+          </div>
+          <div className="rounded-lg bg-white/6 px-2 py-1 flex justify-between">
+            <span className="text-zinc-400">Hair</span>
+            <span className="text-amber-300">{Math.round(hud.hairGrowth)}%</span>
+          </div>
+        </div>
+        <div className="text-[9px] text-zinc-400 flex justify-between px-0.5">
+          <span>Bond: <span className="text-rose-300 font-semibold">{hud.relationshipTier}</span></span>
+          <span>Overheal: <span className="text-amber-300 font-mono-tabular">+{Math.round(hud.overheal)}</span></span>
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          <button
+            type="button"
+            onClick={() => engine.toggleDisguiseMask()}
+            className={`py-1 rounded-md text-[9px] font-semibold border ${
+              hud.wearingMask
+                ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
+                : 'bg-white/8 border-white/12 text-zinc-200 hover:bg-white/15'
+            }`}
+          >
+            {hud.wearingMask ? 'Mask: ON' : 'Mask [B]'}
+          </button>
+          <button
+            type="button"
+            onClick={() => engine.doGymWorkout()}
+            className="py-1 rounded-md bg-white/8 hover:bg-white/15 border border-white/12 text-[9px] font-semibold text-zinc-200"
+          >
+            Gym Lift
+          </button>
+          <button
+            type="button"
+            onClick={() => engine.doBasketballShootout()}
+            className="py-1 rounded-md bg-white/8 hover:bg-white/15 border border-white/12 text-[9px] font-semibold text-zinc-200"
+          >
+            Hoops
+          </button>
+          <button
+            type="button"
+            onClick={() => engine.doFishingCast()}
+            className="py-1 rounded-md bg-white/8 hover:bg-white/15 border border-white/12 text-[9px] font-semibold text-zinc-200"
+          >
+            Fish Keys
+          </button>
+          <button
+            type="button"
+            onClick={() => engine.doBarbershopTrim()}
+            className="py-1 rounded-md bg-white/8 hover:bg-white/15 border border-white/12 text-[9px] font-semibold text-zinc-200"
+          >
+            Barber Trim
+          </button>
+          <button
+            type="button"
+            onClick={() => engine.doSafehouseSleep()}
+            className="py-1 rounded-md bg-white/8 hover:bg-white/15 border border-white/12 text-[9px] font-semibold text-zinc-200"
+          >
+            Sleep
+          </button>
+          <button
+            type="button"
+            onClick={() => engine.doPayNSprayRefuel()}
+            className="col-span-3 py-1 rounded-md bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-[9.5px] font-bold text-cyan-200"
+          >
+            Pay &apos;n&apos; Spray / EV Supercharge + Wipe Plates
+          </button>
         </div>
       </div>
     </div>
@@ -2759,7 +3230,7 @@ function DuoYouTubeApp() {
 
 /* ---------- 12. Phone & City Services Dialer App ---------- */
 
-function DuoPhoneApp({ engine }: { engine: GameEngine }) {
+function DuoPhoneApp({ hud, engine }: { hud: HUDSnapshot; engine: GameEngine }) {
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [dialed, setDialed] = useState('');
 
@@ -2770,30 +3241,52 @@ function DuoPhoneApp({ engine }: { engine: GameEngine }) {
     window.setTimeout(() => setStatusMsg(null), 2600);
   };
 
+  const partnerName = hud.partnerName || (hud.protagonist === 'spiderman' ? 'Maya Vance' : 'Spider-Man');
   const services = [
     {
-      name: 'Rally Gangster Crew',
-      sub: 'Pull your 4 armed teammates right beside you (Key U)',
+      name: 'Sheru Bhai · Play as Boss',
+      sub: 'Switch to Sheru Bhai with 4 bodyguards & Rolls-Royce VIP',
+      color: '#f59e0b',
+      action: () => engine.switchProtagonist('sheru_bhai'),
+    },
+    {
+      name: 'Rolls-Royce Phantom VIP',
+      sub: 'Summon VIP Rolls-Royce [=] or toggle Hyper-Driver [J]',
+      color: '#eab308',
+      action: () => (hud.inVehicle ? engine.toggleChauffeurDrive() : engine.summonSheruRollsRoyce()),
+    },
+    {
+      name: 'Lamborghini Revuelto Delivery',
+      sub: 'Instant V12 supercar drop right to your curb',
+      color: '#ef4444',
+      action: () => engine.callMechanicDelivery('lamborghini_revuelto'),
+    },
+    {
+      name: 'Solana General Medical Center GPS',
+      sub: 'Set GPS & Hyper-Drive to Hospital, Pharmacy & Surgery',
+      color: '#38bdf8',
+      action: () => engine.startAutoDriveToWaypoint(26, 98, 'Solana General Medical Center'),
+    },
+    {
+      name: `Cipher (Shady Hacker) · $600`,
+      sub:
+        hud.streetHeatLevel > 0 || hud.profileSpotted
+          ? `Scrub 1 Heat Tier & purge CCTV (Heat ${hud.streetHeatLevel}/6)`
+          : 'Street profile is currently clean',
+      color: '#a855f7',
+      action: () => engine.callShadyHacker(),
+    },
+    {
+      name: 'Rico Alvarez (Mechanic Drop)',
+      sub: 'Deliver fueled Solaris GT right to your street curb',
+      color: '#f97316',
+      action: () => engine.callMechanicDelivery('solaris_gt'),
+    },
+    {
+      name: 'Rally Bodyguards / Crew',
+      sub: 'Pull your 4 armed escorts right beside you (Key U)',
       color: '#10b981',
       action: () => engine.regroupCrew(),
-    },
-    {
-      name: 'Crew Command: Follow / Hold',
-      sub: `Switch squad between Follow Formation & Hold Guard (Key Y)`,
-      color: '#eab308',
-      action: () => engine.toggleCrewMode(),
-    },
-    {
-      name: 'Rico Mobile Mechanic',
-      sub: 'Instant vehicle repair & nitro tune',
-      color: '#f97316',
-      action: () => engine.garageService('repair'),
-    },
-    {
-      name: 'Activa 6G Express Drop',
-      sub: 'Deliver pearl Activa scooter right beside you',
-      color: '#0ea5e9',
-      action: () => engine.spawnVehicleFromPhone('activa_scooter', '#e2e8f0'),
     },
     {
       name: 'EMS Paramedic Dispatch',
@@ -2806,23 +3299,150 @@ function DuoPhoneApp({ engine }: { engine: GameEngine }) {
       },
     },
     {
-      name: 'Emerald Cay Charter',
-      sub: 'Fast-travel to Emerald Cay Offshore Island',
-      color: '#6366f1',
-      action: () => engine.teleportToDistrict(368, 1.4, 24, Math.PI / 2, 'Emerald Cay Island'),
+      name: 'Avengers Tower & Stark Armory',
+      sub: 'Fast-travel inside the Hero Suit Base (10 Suits & Powers)',
+      color: '#38bdf8',
+      action: () => engine.teleportToDistrict(395, 0, -455, 0, 'Avengers Tower Stark Plaza'),
+    },
+    {
+      name: 'Titan Arena: SpaceGodzilla vs Kong',
+      sub: 'Teleport to Arena Console & start Kaiju Clash',
+      color: '#f43f5e',
+      action: () => {
+        engine.teleportToDistrict(665, 0, -155, Math.PI, 'Titan Kaiju Battle Arena');
+        engine.startTitanArenaMatch();
+      },
+    },
+    {
+      name: 'Golden Coast Yacht Marina',
+      sub: 'Teleport to walkable Solana Sovereign 52 Yacht',
+      color: '#0ea5e9',
+      action: () => engine.teleportToDistrict(224, 0.5, 65, -Math.PI / 2, 'Golden Coast Yacht Marina'),
+    },
+    {
+      name: 'Solana Central Railway Station',
+      sub: 'Board Express Train straight to Kochi, Kerala',
+      color: '#22d3ee',
+      action: () => engine.teleportToDistrict(-95, 0.8, -248, 0, 'Solana Central Railway Station'),
+    },
+    {
+      name: 'Kerala Express Charter',
+      sub: 'Fast-travel to Fort Kochi, Kerala (BJP & HIT Spray)',
+      color: '#06b6d4',
+      action: () => engine.teleportToDistrict(1195, 0, -48, Math.PI / 2, 'Fort Kochi, Kerala'),
     },
   ];
 
   return (
     <div className="flex flex-col h-full gap-2">
       {statusMsg && (
-        <div className="rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-1.5 text-[10px] text-emerald-200 font-medium">
+        <div className="rounded-lg bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-1.5 text-[10px] text-emerald-200 font-medium shrink-0">
           {statusMsg}
         </div>
       )}
 
+      {/* Sheru Bhai Syndicate Boss Direct Line */}
+      <div className="rounded-xl bg-gradient-to-br from-amber-950/75 to-zinc-950 border border-amber-400/45 p-2 space-y-1.5 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <img
+              src="/assets/aistudio/image_9d462f33.png"
+              alt="Sheru Bhai"
+              className="w-7 h-7 rounded-full object-cover object-top border border-amber-400/80 shrink-0"
+            />
+            <div className="min-w-0">
+              <div className="text-[10.5px] font-bold text-amber-200 truncate">Sheru Bhai Syndicate</div>
+              <div className="text-[8.5px] text-zinc-300 font-mono-tabular">
+                Respect <span className="text-amber-300 font-bold">{hud.sheruRespect}%</span> · Port Gellhorn HQ
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => callService('Tadban Tadban ♪', () => engine.triggerSheruWebSong())}
+            className="px-2 py-1 rounded-md bg-amber-400/20 hover:bg-amber-400/35 border border-amber-400/60 text-[8.5px] font-bold text-amber-200 shrink-0"
+          >
+            ♪ Outro
+          </button>
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          <button
+            type="button"
+            onClick={() => callService("Sheru's Boys", () => engine.callSherusBoys())}
+            className="py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-[8.5px] font-bold text-zinc-950"
+          >
+            Sheru&apos;s Boys
+          </button>
+          <button
+            type="button"
+            onClick={() => callService('Forged Plates', () => engine.forgeVehiclePlates())}
+            className="py-1 rounded-md bg-white/12 hover:bg-white/22 text-[8.5px] font-semibold text-white border border-white/15"
+          >
+            Forge Plates
+          </button>
+          <button
+            type="button"
+            onClick={() => callService('Port Gellhorn Heist', () => engine.startMission('sheru_01_gellhorn_dock'))}
+            className="py-1 rounded-md bg-rose-500/85 hover:bg-rose-400 text-[8.5px] font-bold text-white"
+          >
+            Start Heist
+          </button>
+        </div>
+      </div>
+
+      {/* Dual Protagonist Partner Card with 4-Tier Relationship Meter */}
+      <div className="rounded-xl bg-gradient-to-br from-rose-950/65 to-indigo-950/65 border border-rose-400/35 p-2 space-y-1.5 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[10.5px] font-bold text-white flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-rose-300 shrink-0" />
+              <span className="truncate">{partnerName}</span>
+            </div>
+            <div className="text-[8.5px] text-zinc-300">
+              {hud.relationshipTier} · <span className="font-mono-tabular text-amber-300 font-bold">{hud.relationshipMeter}%</span>
+            </div>
+          </div>
+          <div className="w-14 h-1.5 rounded-full bg-zinc-800 overflow-hidden shrink-0">
+            <div
+              className="h-full bg-gradient-to-r from-rose-400 to-amber-400"
+              style={{ width: `${hud.relationshipMeter}%` }}
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-1">
+          <button
+            type="button"
+            onClick={() => callService(`Switch to ${partnerName}`, () => engine.switchProtagonist())}
+            className="py-1 px-1 rounded-lg bg-white/12 hover:bg-white/22 text-[8.5px] font-semibold text-white border border-white/15"
+          >
+            Switch [N]
+          </button>
+          <button
+            type="button"
+            onClick={() => callService('Partner Affection', () => engine.triggerPartnerAffection())}
+            className="py-1 px-1 rounded-lg bg-pink-500/80 hover:bg-pink-400 text-[8.5px] font-bold text-white"
+          >
+            Bond [L]
+          </button>
+          <button
+            type="button"
+            onClick={() => callService(`${partnerName} Backup`, () => engine.callPartnerBackup())}
+            className="py-1 px-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-[8.5px] font-bold text-white"
+          >
+            Backup
+          </button>
+        </div>
+      </div>
+
       <div className="flex-1 overflow-y-auto space-y-1.5 pr-0.5">
-        <div className="text-[9px] uppercase tracking-wider text-zinc-400">Speed Dial City Services</div>
+        <div className="text-[9px] uppercase tracking-wider text-zinc-400 flex items-center justify-between">
+          <span>Street Contacts</span>
+          {hud.streetHeatLevel > 0 && (
+            <span className="text-purple-300 flex items-center gap-0.5">
+              <ShieldOff className="w-2.5 h-2.5" /> Heat {hud.streetHeatLevel}/6
+            </span>
+          )}
+        </div>
         {services.map((s) => (
           <div
             key={s.name}
@@ -3234,7 +3854,7 @@ export function IPhoneDuo({
       case 'garage':
         return <DuoGarageApp hud={hud} engine={engine} />;
       case 'phone':
-        return <DuoPhoneApp engine={engine} />;
+        return <DuoPhoneApp hud={hud} engine={engine} />;
       case 'missions':
         return <DuoMissionsApp hud={hud} engine={engine} />;
       case 'wallet':
@@ -3256,19 +3876,21 @@ export function IPhoneDuo({
 
   return (
     <div
-      className="fixed bottom-8 right-10 sm:right-14 z-30 duo-stage duo-enter max-w-[calc(100vw-2.5rem)]"
+      className="fixed bottom-3 inset-x-0 mx-auto w-fit sm:inset-x-auto sm:bottom-8 sm:right-14 z-30 duo-stage duo-enter max-w-[calc(100vw-1rem)]"
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
       <div className="relative duo-hand-idle">
-        {/* Realistic Hands Gripping Behind the Phone */}
-        <HoldingHandsBehind unfolded={unfolded} />
+        {/* Realistic Hands Gripping Behind the Phone (desktop/tablet) */}
+        <div className="hidden sm:block">
+          <HoldingHandsBehind unfolded={unfolded} />
+        </div>
 
         {/* Brushed Titanium Foldable Hardware Frame */}
         <div
-          className={`duo-chassis relative z-10 rounded-[30px] p-[5px] shadow-[0_30px_76px_rgba(0,0,0,0.78)] border border-white/28 ${
+          className={`duo-chassis relative z-10 rounded-[26px] sm:rounded-[30px] p-[4px] sm:p-[5px] shadow-[0_30px_76px_rgba(0,0,0,0.78)] border border-white/28 ${
             unfolded
-              ? 'w-[min(656px,calc(100vw-3rem))] h-[min(468px,calc(100dvh-6.5rem))]'
-              : 'w-[min(324px,calc(100vw-3rem))] h-[min(458px,calc(100dvh-6.5rem))]'
+              ? 'w-[min(656px,calc(100vw-1rem))] h-[min(468px,calc(100dvh-4.75rem))]'
+              : 'w-[min(340px,calc(100vw-1rem))] h-[min(476px,calc(100dvh-4.75rem))]'
           } ${
             flipPhase === 'opening'
               ? 'duo-flip-open'
@@ -3292,28 +3914,28 @@ export function IPhoneDuo({
           <div className="pointer-events-none absolute top-34 -right-[3px] w-[3px] h-14 rounded-r bg-zinc-500/75" />
 
           {/* Interactive Frame Header Controls (Flip/Unfold Hinge + Split View + Close) */}
-          <div className="absolute -top-9 right-1 z-40 flex items-center gap-1.5">
+          <div className="absolute -top-11 right-1 z-40 flex items-center gap-1.5">
             <button
               type="button"
               onClick={onToggleFold}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-950/90 hover:bg-zinc-900 border border-white/20 text-[11px] font-medium text-zinc-100 shadow-lg backdrop-blur-md transition-colors"
+              className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-950/95 hover:bg-zinc-900 border border-white/25 text-xs font-medium text-zinc-100 shadow-lg transition-colors cursor-pointer"
             >
               {unfolded ? (
                 <Minimize2 className="w-3.5 h-3.5 text-amber-400" />
               ) : (
                 <Maximize2 className="w-3.5 h-3.5 text-amber-400" />
               )}
-              <span>{unfolded ? 'Flip Closed 5.4" [F]' : 'Flip Open 7.6" [F]'}</span>
+              <span>{unfolded ? 'Fold 5.4"' : 'Unfold 7.6"'}</span>
             </button>
 
             {unfolded && activeApp !== 'home' && activeApp !== 'maps' && (
               <button
                 type="button"
                 onClick={() => setSplitView((s) => !s)}
-                className={`flex items-center gap-1 px-2.5 py-1 rounded-lg border text-[11px] font-medium shadow-lg backdrop-blur-md transition-colors ${
+                className={`min-h-[38px] flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-medium shadow-lg transition-colors cursor-pointer ${
                   splitView
                     ? 'bg-white text-zinc-950 border-white'
-                    : 'bg-zinc-950/90 text-zinc-200 border-white/20 hover:bg-zinc-900'
+                    : 'bg-zinc-950/95 text-zinc-200 border-white/25 hover:bg-zinc-900'
                 }`}
               >
                 <Columns2 className="w-3.5 h-3.5" />
@@ -3325,9 +3947,9 @@ export function IPhoneDuo({
               type="button"
               onClick={onClose}
               aria-label="Close iPhone Duo"
-              className="w-7 h-7 rounded-lg bg-zinc-950/90 hover:bg-zinc-900 border border-white/20 flex items-center justify-center text-zinc-300 hover:text-white shadow-lg backdrop-blur-md"
+              className="min-w-[38px] min-h-[38px] rounded-lg bg-zinc-950/95 hover:bg-zinc-900 border border-white/25 flex items-center justify-center text-zinc-200 hover:text-white shadow-lg cursor-pointer"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
 
@@ -3387,56 +4009,138 @@ export function IPhoneDuo({
                         flipPhase === 'opening' ? 'duo-leaf-unfolding-left' : ''
                       }`}
                     >
-                      <div className="space-y-2.5">
-                        <div className="rounded-2xl bg-gradient-to-br from-sky-500/20 to-indigo-900/30 backdrop-blur-md border border-white/12 p-3">
+                      <div className="space-y-2">
+                        <div className="rounded-2xl bg-gradient-to-br from-sky-900/75 to-zinc-950 border border-white/12 p-2.5">
                           <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-sky-200/80">
-                            <span>Solana Bay</span>
+                            <span>{hud.protagonistName}</span>
                             <span className="capitalize text-amber-300">{hud.weather}</span>
                           </div>
-                          <div className="font-display text-2xl font-bold text-white leading-tight mt-0.5">
-                            {hud.timeFormatted}
-                          </div>
-                          <div className="text-[11px] text-zinc-200 mt-1 truncate">{hud.districtName}</div>
-                        </div>
-
-                        <div className="rounded-2xl bg-white/7 backdrop-blur-md border border-white/10 p-3 space-y-1.5">
-                          <div className="flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-400">
-                            <span>Live Status</span>
-                            <Compass className="w-3.5 h-3.5 text-amber-400" />
-                          </div>
-                          <div className="text-xs text-zinc-100 font-medium truncate">
-                            {hud.activeMission ? hud.activeMission.title : 'Free Roam Exploration'}
-                          </div>
-                          <div className="text-[10px] text-zinc-400 font-mono-tabular">
-                            {hud.inVehicle ? `Driving ${hud.vehicleName}` : `On Foot · ${hud.cameraMode.toUpperCase()}`}
+                          <div className="font-gta text-2xl text-white leading-tight mt-0.5">
+                            {hud.timeFormatted} · {hud.districtName}
                           </div>
                         </div>
 
-                        <button
-                          type="button"
-                          onClick={() => setActiveApp('whatsapp')}
-                          className="w-full rounded-2xl bg-[#25D366]/14 hover:bg-[#25D366]/22 border border-[#25D366]/35 p-2.5 flex items-center justify-between text-left transition-colors"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <WhatsAppIcon size={28} />
-                            <div className="min-w-0">
-                              <div className="text-[11px] font-semibold text-white truncate">
-                                {chats[0]?.name}
-                              </div>
-                              <div className="text-[9px] text-zinc-300 truncate">
-                                {chats[0]?.messages[chats[0].messages.length - 1]?.text}
-                              </div>
-                            </div>
+                        {/* Quick Command Center (Replaces cluttered HUD buttons!) */}
+                        <div className="rounded-2xl bg-zinc-900/90 border border-white/10 p-2.5 space-y-1.5">
+                          <div className="flex items-center justify-between text-[9px] font-gta tracking-widest text-amber-300">
+                            <span>QUICK COMMAND CENTER</span>
+                            <Compass className="w-3 h-3 text-amber-400" />
                           </div>
-                          {totalUnreadWhatsApp > 0 && (
-                            <span className="min-w-[18px] h-4 px-1 rounded-full bg-[#25D366] text-zinc-950 text-[9px] font-bold flex items-center justify-center shrink-0 ml-1">
-                              {totalUnreadWhatsApp}
-                            </span>
-                          )}
-                        </button>
+                          <div className="grid grid-cols-2 gap-1.5 text-[10px] font-semibold">
+                            <button
+                              type="button"
+                              onClick={() => engine.switchProtagonist()}
+                              className="px-2 py-1.5 rounded-lg bg-white/10 hover:bg-amber-400 hover:text-zinc-950 text-white text-left truncate cursor-pointer"
+                            >
+                              Hero [N]
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => engine.callKingKong()}
+                              className="px-2 py-1.5 rounded-lg bg-white/10 hover:bg-amber-400 hover:text-zinc-950 text-amber-200 text-left truncate cursor-pointer"
+                            >
+                              King Kong [K]
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => engine.summonSheruRollsRoyce()}
+                              className="px-2 py-1.5 rounded-lg bg-white/10 hover:bg-amber-400 hover:text-zinc-950 text-zinc-100 text-left truncate cursor-pointer"
+                            >
+                              Rolls VIP [=]
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => engine.callMechanicDelivery('lamborghini_revuelto')}
+                              className="px-2 py-1.5 rounded-lg bg-white/10 hover:bg-amber-400 hover:text-zinc-950 text-rose-200 text-left truncate cursor-pointer"
+                            >
+                              Lambo Drop
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => engine.callGodzilla()}
+                              className="px-2 py-1.5 rounded-lg bg-fuchsia-500/20 hover:bg-fuchsia-400 hover:text-zinc-950 border border-fuchsia-400/40 text-fuchsia-200 text-left truncate cursor-pointer"
+                            >
+                              SpaceGodzilla [8]
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                engine.teleportToDistrict(665, 0, -155, Math.PI, 'Titan Kaiju Battle Arena');
+                                engine.startTitanArenaMatch();
+                              }}
+                              className="px-2 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-400 hover:text-zinc-950 border border-rose-400/40 text-rose-200 text-left truncate cursor-pointer"
+                            >
+                              Kong vs Zilla
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => engine.teleportToDistrict(395, 0, -455, 0, 'Avengers Tower Stark Plaza')}
+                              className="px-2 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-400 hover:text-zinc-950 border border-sky-400/40 text-sky-200 text-left truncate cursor-pointer"
+                            >
+                              Avengers Base
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => engine.teleportToDistrict(224, 0.5, 65, -Math.PI / 2, 'Golden Coast Yacht Marina')}
+                              className="px-2 py-1.5 rounded-lg bg-cyan-500/20 hover:bg-cyan-400 hover:text-zinc-950 border border-cyan-400/40 text-cyan-200 text-left truncate cursor-pointer"
+                            >
+                              Yacht Marina
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => engine.startAutoDriveToWaypoint(-2380, -8400, 'Quantum 10,000 KM/H Track')}
+                              className="px-2 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-400 hover:text-zinc-950 border border-indigo-400/40 text-indigo-200 text-left truncate cursor-pointer"
+                            >
+                              10K Track
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => engine.startAutoDriveToWaypoint(1286, -70, 'BJP Mega Emporium, Kerala')}
+                              className="px-2 py-1.5 rounded-lg bg-orange-500/20 hover:bg-orange-400 hover:text-zinc-950 border border-orange-400/40 text-orange-200 text-left truncate cursor-pointer"
+                            >
+                              BJP Kerala
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Stark Armory Quick Suit Equip */}
+                        <div className="rounded-2xl bg-zinc-900/90 border border-sky-400/25 p-2 space-y-1">
+                          <div className="flex items-center justify-between text-[9px] font-gta tracking-widest text-sky-300">
+                            <span>AVENGERS SUIT ARMORY</span>
+                            {hud.activeSuit !== 'none' && (
+                              <button
+                                type="button"
+                                onClick={() => engine.equipAvengersSuit('none')}
+                                className="text-rose-300 hover:text-rose-200 cursor-pointer"
+                              >
+                                Unequip
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {(Object.keys(AVENGERS_SUIT_CATALOG) as Exclude<AvengersSuitId, 'none'>[]).map((sid) => {
+                              const s = AVENGERS_SUIT_CATALOG[sid];
+                              const active = hud.activeSuit === sid;
+                              return (
+                                <button
+                                  key={sid}
+                                  type="button"
+                                  onClick={() => engine.equipAvengersSuit(active ? 'none' : sid)}
+                                  className={`px-1.5 py-0.5 rounded text-[9px] font-semibold border transition-colors cursor-pointer ${
+                                    active
+                                      ? 'bg-sky-400 text-zinc-950 border-white'
+                                      : 'bg-white/6 hover:bg-white/15 text-zinc-200 border-white/10'
+                                  }`}
+                                >
+                                  {s.name.replace(' Suit', '').replace('The Incredible ', '')}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       </div>
 
-                      <div className="rounded-2xl bg-white/7 border border-white/10 p-2.5 flex items-center justify-between">
+                      <div className="rounded-2xl bg-zinc-900/90 border border-white/10 p-2.5 flex items-center justify-between">
                         <div>
                           <div className="text-[9px] uppercase tracking-wider text-zinc-400">Wallet / Bank</div>
                           <div className="font-mono-tabular text-xs font-bold text-emerald-400">
@@ -3447,7 +4151,7 @@ export function IPhoneDuo({
                         <button
                           type="button"
                           onClick={() => setActiveApp('wallet')}
-                          className="px-2.5 py-1 rounded-lg bg-white/12 hover:bg-white/22 text-[10px] font-semibold text-white"
+                          className="px-2.5 py-1 rounded-lg bg-white/12 hover:bg-white/22 text-[10px] font-semibold text-white cursor-pointer"
                         >
                           Wallet
                         </button>
@@ -3483,7 +4187,7 @@ export function IPhoneDuo({
                         ))}
                       </div>
 
-                      <div className="rounded-2xl bg-white/10 backdrop-blur-md border border-white/15 p-2 flex items-center justify-around shadow-inner">
+                      <div className="rounded-2xl bg-zinc-900/95 border border-white/15 p-2 flex items-center justify-around shadow-inner">
                         {dockApps.map((app) => (
                           <button
                             key={app.id}
@@ -3585,7 +4289,7 @@ export function IPhoneDuo({
                     </div>
 
                     {/* Side-Mounted Frosted Dock */}
-                    <div className="w-12 rounded-2xl bg-white/10 backdrop-blur-md border border-white/14 py-2 flex flex-col items-center justify-around shrink-0">
+                    <div className="w-12 rounded-2xl bg-zinc-900/95 border border-white/14 py-2 flex flex-col items-center justify-around shrink-0">
                       {dockApps.map((app) => (
                         <button
                           key={app.id}

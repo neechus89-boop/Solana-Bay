@@ -1,8 +1,10 @@
 import 'dotenv/config';
+import http from 'node:http';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { MultiplayerCoordinator } from './server/multiplayerServer.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -392,7 +394,13 @@ async function fetchYouTubeVideos(query: string, limit = 8): Promise<SearchSourc
 
 async function startServer() {
   const app = express();
+  const server = http.createServer(app);
+  const multiplayer = new MultiplayerCoordinator(server);
   app.use(express.json({ limit: '2mb' }));
+
+  app.get('/api/rooms', (_req, res) => {
+    res.json({ rooms: multiplayer.getPublicRooms() });
+  });
 
   // Multi-turn AI chatbot endpoint for iPhone 18 Pro Max Messages app
   app.post('/api/chat', async (req, res) => {
@@ -752,7 +760,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  server.listen(PORT, '0.0.0.0', () => {
     console.log(`Solana Bay server listening on http://0.0.0.0:${PORT}`);
   });
 }

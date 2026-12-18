@@ -48,15 +48,27 @@ export function InventoryModal({ engine, onClose }: InventoryModalProps) {
     <div className="fixed inset-0 z-30 flex items-center justify-center bg-zinc-950/88 p-2.5 sm:p-6">
       <div className="w-full max-w-5xl rounded-xl border border-zinc-800 bg-zinc-950 shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
         {/* Header + Tabs */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 px-4 sm:px-6 py-3 sm:py-4 border-b border-zinc-800">
-          <div>
-            <h2 className="font-display text-lg sm:text-xl font-bold text-zinc-100">Solana OS Handheld</h2>
-            <p className="text-[11px] sm:text-xs text-zinc-400">
-              Missions, Garage, Real Estate Portfolio, Gear, Style & Emotes
-            </p>
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 sm:px-6 py-3 border-b border-zinc-800">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-gta text-xl sm:text-2xl tracking-wider text-zinc-100 leading-none">
+                SOLANA OS HANDHELD
+              </h2>
+              <p className="text-[11px] text-zinc-400 mt-0.5">
+                Missions, Garage, Properties, Supplies, Weapons &amp; Style
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="sm:hidden min-w-[42px] min-h-[42px] flex items-center justify-center rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-zinc-700"
+              aria-label="Close Menu"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className="flex items-center gap-1 p-1 bg-zinc-900 rounded-lg border border-zinc-800 flex-wrap">
+          <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1 p-1 bg-zinc-900 rounded-lg border border-zinc-800 overflow-x-auto max-w-full">
               {tabs.map((t) => {
                 const Icon = t.icon;
                 const active = tab === t.id;
@@ -65,7 +77,7 @@ export function InventoryModal({ engine, onClose }: InventoryModalProps) {
                     key={t.id}
                     type="button"
                     onClick={() => setTab(t.id)}
-                    className={`flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
+                    className={`min-h-[38px] shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap transition-colors ${
                       active
                         ? 'bg-amber-500 text-zinc-950 font-semibold'
                         : 'text-zinc-400 hover:text-zinc-100'
@@ -80,7 +92,7 @@ export function InventoryModal({ engine, onClose }: InventoryModalProps) {
             <button
               type="button"
               onClick={onClose}
-              className="p-2 rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-700"
+              className="hidden sm:flex min-w-[40px] min-h-[40px] items-center justify-center rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-700"
               aria-label="Close Menu"
             >
               <X className="w-4 h-4" />
@@ -89,7 +101,7 @@ export function InventoryModal({ engine, onClose }: InventoryModalProps) {
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-6">
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-6">
           {/* MISSIONS */}
           {tab === 'missions' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

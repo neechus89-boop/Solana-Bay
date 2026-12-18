@@ -38,6 +38,7 @@ export class PhysicsWorld {
   private _quat = new THREE.Quaternion();
   private _pos = new THREE.Vector3();
   private _initStarted = false;
+  private _initialSynced = false;
   private disposableGeos: THREE.BufferGeometry[] = [];
   private disposableMats: THREE.Material[] = [];
 
@@ -75,14 +76,15 @@ export class PhysicsWorld {
       );
       rWorld.createCollider(hfCollider, hfBody);
 
-      // 2. Static Building & Structure Cuboids from WorldManager
+      // 2. Static Building & Structure Cuboids from WorldManager (bounded to local Rapier zone [-580..580])
       for (const c of world.colliders) {
+        const cx = (c.minX + c.maxX) * 0.5;
+        const cz = (c.minZ + c.maxZ) * 0.5;
+        if (Math.abs(cx) > 580 || Math.abs(cz) > 580) continue;
         const hx = Math.max(0.2, (c.maxX - c.minX) * 0.5);
         const hy = Math.max(0.2, (c.maxY - c.minY) * 0.5);
         const hz = Math.max(0.2, (c.maxZ - c.minZ) * 0.5);
-        const cx = (c.minX + c.maxX) * 0.5;
         const cy = (c.minY + c.maxY) * 0.5;
-        const cz = (c.minZ + c.maxZ) * 0.5;
         const b = rWorld.createRigidBody(
           RAPIER.RigidBodyDesc.fixed().setTranslation(cx, cy, cz)
         );
@@ -305,14 +307,21 @@ export class PhysicsWorld {
   }
 
   public step(dt: number) {
-    if (!this.ready || !this.rapierWorld) return;
+    if (!this.ready || !this.rapierWorld || !this.propGroup.visible) return;
     this.rapierWorld.timestep = Math.min(0.033, Math.max(0.004, dt));
     this.rapierWorld.step();
     this.syncPropMeshes();
   }
 
   private syncPropMeshes() {
+    let coneDirty = !this._initialSynced;
+    let crateDirty = !this._initialSynced;
+    let barrelDirty = !this._initialSynced;
+    let barrierDirty = !this._initialSynced;
+    let binDirty = !this._initialSynced;
+
     for (const p of this.props) {
+      if (this._initialSynced && p.body.isSleeping()) continue;
       const t = p.body.translation();
       const r = p.body.rotation();
       if (t.y < -15 || !Number.isFinite(t.x) || !Number.isFinite(t.y) || !Number.isFinite(t.z)) {
@@ -328,21 +337,27 @@ export class PhysicsWorld {
       this._dummy.updateMatrix();
       if (p.kind === 'cone' && this.conesInst) {
         this.conesInst.setMatrixAt(p.indexInMesh, this._dummy.matrix);
+        coneDirty = true;
       } else if (p.kind === 'crate' && this.cratesInst) {
         this.cratesInst.setMatrixAt(p.indexInMesh, this._dummy.matrix);
+        crateDirty = true;
       } else if (p.kind === 'barrel' && this.barrelsInst) {
         this.barrelsInst.setMatrixAt(p.indexInMesh, this._dummy.matrix);
+        barrelDirty = true;
       } else if (p.kind === 'barrier' && this.barriersInst) {
         this.barriersInst.setMatrixAt(p.indexInMesh, this._dummy.matrix);
+        barrierDirty = true;
       } else if (p.kind === 'trashbin' && this.trashBinsInst) {
         this.trashBinsInst.setMatrixAt(p.indexInMesh, this._dummy.matrix);
+        binDirty = true;
       }
     }
-    if (this.conesInst) this.conesInst.instanceMatrix.needsUpdate = true;
-    if (this.cratesInst) this.cratesInst.instanceMatrix.needsUpdate = true;
-    if (this.barrelsInst) this.barrelsInst.instanceMatrix.needsUpdate = true;
-    if (this.barriersInst) this.barriersInst.instanceMatrix.needsUpdate = true;
-    if (this.trashBinsInst) this.trashBinsInst.instanceMatrix.needsUpdate = true;
+    if (coneDirty && this.conesInst) this.conesInst.instanceMatrix.needsUpdate = true;
+    if (crateDirty && this.cratesInst) this.cratesInst.instanceMatrix.needsUpdate = true;
+    if (barrelDirty && this.barrelsInst) this.barrelsInst.instanceMatrix.needsUpdate = true;
+    if (barrierDirty && this.barriersInst) this.barriersInst.instanceMatrix.needsUpdate = true;
+    if (binDirty && this.trashBinsInst) this.trashBinsInst.instanceMatrix.needsUpdate = true;
+    this._initialSynced = true;
   }
 
   public dispose() {

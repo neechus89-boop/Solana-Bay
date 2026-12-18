@@ -68,7 +68,7 @@ function finalizeDataTex(
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
-  tex.anisotropy = Math.min(maxAniso, 8);
+  tex.anisotropy = Math.min(maxAniso, 16);
   tex.needsUpdate = true;
   return tex;
 }

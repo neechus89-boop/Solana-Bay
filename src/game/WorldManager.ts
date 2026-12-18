@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { ProceduralTextureSet, createBillboardTexture, createNeonSignTexture } from './textures';
 import { CharacterRig, animateCharacterRig, createCharacterRig } from './models';
+import machHyperjetImg from '../assets/images/mach_hyperjet_car_1796478652398.jpg';
+import coastalDriftImg from '../assets/images/coastal_drift_poster_1796478654378.jpg';
+import solanaBayImg from '../assets/images/solana_bay_billboard_1796478654332.jpg';
+import motorsportCafeImg from '../assets/images/motorsport_cafe_mural_1796478655666.jpg';
 import {
   AABBCollider,
   DISTRICT_ZONES,
@@ -9,6 +13,20 @@ import {
   MapMarker,
   ShopType,
 } from './types';
+import { NeonBoardwalkDistrict } from './NeonBoardwalkDistrict';
+import { WorldLandmarks } from './WorldLandmarks';
+import { KeralaRegion } from './KeralaRegion';
+import { LeonidaWorldExpansion } from './LeonidaWorldExpansion';
+import { FjordurRegion } from './FjordurRegion';
+import {
+  HospitalAnimatedNpc,
+  InteriorExtraStation,
+  buildGrandHospitalInterior,
+  buildHospitalCampusExterior,
+  buildRealisticNeighborhoodsAndShops,
+} from './HospitalAndRealismBuilder';
+import type { AvengersSystem } from './AvengersSystem';
+import type { TitanArenaManager } from './TitanArenaManager';
 
 export interface BenchSpot {
   x: number;
@@ -37,6 +55,7 @@ export interface InteriorConfig {
   returnPos: THREE.Vector3;
   width: number;
   depth: number;
+  extraStations?: InteriorExtraStation[];
 }
 
 export const ROAD_X = [-240, -160, -80, 0, 80, 160];
@@ -44,18 +63,84 @@ export const ROAD_Z = [-240, -160, -80, 0, 80, 160, 240];
 export const ROAD_WIDTH = 14;
 export const WATER_LEVEL = -1.2;
 
+export interface DestructibleBuilding {
+  id: string;
+  x: number;
+  z: number;
+  w: number;
+  h: number;
+  d: number;
+  group: THREE.Group;
+  collider: AABBCollider;
+  health: number;
+  maxHealth: number;
+  destroyed: boolean;
+  collapseProgress: number; // 0..1
+  tiltX: number;
+  tiltZ: number;
+  shakeTimer: number;
+}
+
+export interface WallSurfaceHit {
+  building: DestructibleBuilding;
+  nx: number;
+  nz: number;
+  wallX: number;
+  wallZ: number;
+  topY: number;
+  dist: number;
+}
+
+export interface SurfaceRayHit {
+  point: THREE.Vector3;
+  normal: THREE.Vector3;
+  distance: number;
+  isWall: boolean;
+  topY: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface SpatialChunk {
+  id: string;
+  group: THREE.Group;
+  sphere: THREE.Sphere;
+  maxDistSq: number;
+}
+
 export class WorldManager {
   public readonly worldGroup = new THREE.Group();
   public readonly interiorGroup = new THREE.Group();
   public readonly colliders: AABBCollider[] = [];
+  public readonly buildings: DestructibleBuilding[] = [];
   public readonly interiorColliders: Map<InteriorId, AABBCollider[]> = new Map();
   public readonly markers: MapMarker[] = [];
   public readonly benches: BenchSpot[] = [];
   public readonly interiors: Map<InteriorId, InteriorConfig> = new Map();
+  public readonly spatialChunks: SpatialChunk[] = [];
+  public readonly neonBoardwalk!: NeonBoardwalkDistrict;
+  public readonly landmarks!: WorldLandmarks;
+  public readonly keralaRegion!: KeralaRegion;
+  public readonly leonidaExpansion!: LeonidaWorldExpansion;
+  public readonly fjordurRegion!: FjordurRegion;
+  public culledChunkCount = 0;
+  public visibleChunkCount = 0;
 
-  // Dynamic materials adjusted by WeatherManager
+  // O(1) Spatial Hash Grids (64m cells) so 300+ buildings cost ~0ms for collision, climbing & web-anchoring!
+  private readonly GRID_CELL = 64;
+  private colliderGrid: Map<number, AABBCollider[]> = new Map();
+  private buildingGrid: Map<number, DestructibleBuilding[]> = new Map();
+  private sharedBuildingMats: Map<string, THREE.MeshStandardMaterial> = new Map();
+  private sharedTrimMats: Map<string, THREE.MeshStandardMaterial> = new Map();
+  private sharedCorniceMat!: THREE.MeshStandardMaterial;
+  private sharedPitchedRoofMat!: THREE.MeshStandardMaterial;
+  private buildingSpatialChunkGroups: Map<string, THREE.Group> = new Map();
+
+  // Dynamic materials adjusted by WeatherManager (strictly matte dry asphalt by default)
   public readonly roadMaterial: THREE.MeshStandardMaterial;
-  public readonly roadUniforms = { uTime: { value: 0 }, uWetness: { value: 0.25 } };
+  public readonly roadUniforms = { uTime: { value: 0 }, uWetness: { value: 0.0 } };
   public readonly buildingMaterials: THREE.MeshStandardMaterial[] = [];
   public readonly lampBulbMaterial: THREE.MeshStandardMaterial;
   public readonly neonMaterials: THREE.MeshStandardMaterial[] = [];
@@ -80,18 +165,25 @@ export class WorldManager {
   private palmWindUniforms = { uTime: { value: 0 } };
   private clubLights: THREE.PointLight[] = [];
   private clubDancers: CharacterRig[] = [];
+  private hospitalNpcs: HospitalAnimatedNpc[] = [];
   private radarDish?: THREE.Group;
   private lighthouseBeam?: THREE.Group;
   private watchtowerBeams: THREE.Group[] = [];
   private windTurbineBlades: THREE.Object3D[] = [];
   private floatingBoats: { group: THREE.Group; baseX: number; baseZ: number; baseYaw: number; phase: number }[] = [];
+  private expressTrains: { group: THREE.Group; dir: 1 | -1; t: number; speed: number }[] = [];
+  private overheadPlanes: { group: THREE.Group; cx: number; cz: number; rx: number; rz: number; alt: number; speed: number; phase: number }[] = [];
 
   private textures: ProceduralTextureSet;
   private disposableGeos: THREE.BufferGeometry[] = [];
   private disposableMats: THREE.Material[] = [];
   private disposableTex: THREE.Texture[] = [];
 
-  constructor(scene: THREE.Scene, textures: ProceduralTextureSet) {
+  constructor(
+    scene: THREE.Scene,
+    textures: ProceduralTextureSet,
+    extSystems?: { avengers?: AvengersSystem; titanArena?: TitanArenaManager }
+  ) {
     this.textures = textures;
 
     this.roadMaterial = new THREE.MeshStandardMaterial({
@@ -99,8 +191,8 @@ export class WorldManager {
       normalMap: textures.roadNormal,
       normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: textures.roadRoughness,
-      roughness: 0.84,
-      metalness: 0.09,
+      roughness: 0.94,
+      metalness: 0.01,
     });
     this.roadMaterial.onBeforeCompile = (shader) => {
       shader.uniforms.uWetness = this.roadUniforms.uWetness;
@@ -120,17 +212,28 @@ export class WorldManager {
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
            float puddleNoise = sin(vRoadWorldPos.x * 0.14) * cos(vRoadWorldPos.z * 0.14) + sin((vRoadWorldPos.x + vRoadWorldPos.z) * 0.07) * 0.6;
-           float puddleMask = smoothstep(0.35 - uWetness * 0.65, 0.95 - uWetness * 0.55, puddleNoise);
-           roughnessFactor = mix(roughnessFactor, 0.06, clamp(puddleMask * uWetness * 1.15, 0.0, 0.92));`
+           float puddleMask = smoothstep(0.42 - uWetness * 0.52, 0.92 - uWetness * 0.32, puddleNoise);
+           roughnessFactor = mix(roughnessFactor, 0.14, clamp(puddleMask * uWetness * 0.92, 0.0, 0.88));`
         );
     };
     this.lampBulbMaterial = new THREE.MeshStandardMaterial({
       color: '#fef3c7',
       emissive: '#fbbf24',
-      emissiveIntensity: 0.25,
-      roughness: 0.25,
+      emissiveIntensity: 0.22,
+      roughness: 0.65,
+      metalness: 0.0,
     });
-    this.disposableMats.push(this.roadMaterial, this.lampBulbMaterial);
+    this.sharedCorniceMat = new THREE.MeshStandardMaterial({
+      color: '#d4d4d8',
+      roughness: 0.88,
+      metalness: 0.04,
+    });
+    this.sharedPitchedRoofMat = new THREE.MeshStandardMaterial({
+      color: '#9a3412',
+      roughness: 0.9,
+      metalness: 0.0,
+    });
+    this.disposableMats.push(this.roadMaterial, this.lampBulbMaterial, this.sharedCorniceMat, this.sharedPitchedRoofMat);
 
     scene.add(this.worldGroup);
     scene.add(this.interiorGroup);
@@ -146,9 +249,69 @@ export class WorldManager {
     this.buildDunesAndLighthouse();
     this.buildStuntRamps();
     this.buildWorldExpansion();
+    this.buildMegaWorldExpansion();
+    this.buildInstancedMetropolis();
     this.buildAirportAndPortProps();
+    this.buildRailwayAndMarina();
     this.buildInstancedCityProps();
     this.buildInteriors();
+    this.neonBoardwalk = new NeonBoardwalkDistrict(this.worldGroup, this.neonMaterials, this.markers);
+    this.landmarks = new WorldLandmarks({
+      worldGroup: this.worldGroup,
+      colliders: this.colliders,
+      buildings: this.buildings,
+      markers: this.markers,
+      spatialChunks: this.spatialChunks,
+      neonMaterials: this.neonMaterials,
+      buildingMaterials: this.buildingMaterials,
+    });
+    this.keralaRegion = new KeralaRegion({
+      worldGroup: this.worldGroup,
+      colliders: this.colliders,
+      buildings: this.buildings,
+      markers: this.markers,
+      spatialChunks: this.spatialChunks,
+      neonMaterials: this.neonMaterials,
+      textures: this.textures,
+      palmWindUniforms: this.palmWindUniforms,
+    });
+    this.leonidaExpansion = new LeonidaWorldExpansion({
+      worldGroup: this.worldGroup,
+      colliders: this.colliders,
+      markers: this.markers,
+      spatialChunks: this.spatialChunks,
+      neonMaterials: this.neonMaterials,
+      textures: this.textures,
+    });
+    this.fjordurRegion = new FjordurRegion({
+      worldGroup: this.worldGroup,
+      colliders: this.colliders,
+      buildings: this.buildings,
+      markers: this.markers,
+      spatialChunks: this.spatialChunks,
+      neonMaterials: this.neonMaterials,
+      textures: this.textures,
+    });
+    if (extSystems?.avengers) {
+      extSystems.avengers.buildTowerAndBase({
+        worldGroup: this.worldGroup,
+        colliders: this.colliders,
+        buildings: this.buildings,
+        markers: this.markers,
+        spatialChunks: this.spatialChunks,
+        neonMaterials: this.neonMaterials,
+      });
+    }
+    if (extSystems?.titanArena) {
+      extSystems.titanArena.buildArena({
+        worldGroup: this.worldGroup,
+        colliders: this.colliders,
+        markers: this.markers,
+        spatialChunks: this.spatialChunks,
+        neonMaterials: this.neonMaterials,
+      });
+    }
+    this.finalizeStaticOptimization();
 
     this.missionBeacon = this.createBeacon('#f59e0b', 46);
     this.missionBeacon.visible = false;
@@ -238,8 +401,8 @@ export class WorldManager {
       bevelEnabled: bevel > 0.005,
       bevelThickness: bevel,
       bevelSize: bevel,
-      bevelSegments: 2,
-      curveSegments: 4,
+      bevelSegments: 1,
+      curveSegments: 3,
     });
     geo.rotateX(-Math.PI / 2);
     geo.translate(0, -bh * 0.5, 0);
@@ -272,29 +435,29 @@ export class WorldManager {
   }
 
   private buildTerrainAndOcean() {
-    // Extended island base trimmed cleanly at x = 167 (eliminates coplanar beach Z-fighting / white glare!)
+    // Massively expanded mainland base trimmed cleanly at x = 167 (eliminates coplanar beach Z-fighting / white glare!)
     const grassMat = new THREE.MeshStandardMaterial({
       map: this.textures.grassTurf,
-      roughness: 0.94,
+      roughness: 0.96,
       metalness: 0.0,
     });
-    const landBase = new THREE.Mesh(new THREE.BoxGeometry(777, 4, 1400), grassMat);
-    landBase.position.set(-221.5, -2.02, -100);
+    const landBase = new THREE.Mesh(new THREE.BoxGeometry(1717, 4, 3360), grassMat);
+    landBase.position.set(-691.5, -2.02, -50);
     landBase.receiveShadow = true;
     this.worldGroup.add(landBase);
 
-    // Distant western mountain ridge silhouette outside map bounds (smooth organic peaks)
+    // Distant western mountain ridge silhouette outside the 10,000 KM/H Speedway (smooth rounded peaks)
     const hillMat = new THREE.MeshStandardMaterial({
-      color: '#1e3f28',
-      roughness: 0.94,
+      color: '#2c4134',
+      roughness: 0.97,
       metalness: 0.0,
     });
-    for (let i = 0; i < 18; i++) {
-      const radius = 78 + (i % 4) * 32;
-      const height = 42 + (i % 3) * 24;
+    for (let i = 0; i < 24; i++) {
+      const radius = 115 + (i % 4) * 42;
+      const height = 65 + (i % 3) * 34;
       const hill = new THREE.Mesh(new THREE.SphereGeometry(radius, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), hillMat);
-      hill.scale.set(1, height / radius, 1.15);
-      hill.position.set(-645 - (i % 3) * 28, -4, -680 + i * 76);
+      hill.scale.set(1, height / radius, 1.25);
+      hill.position.set(-2760 - (i % 3) * 48, -6, -2400 + i * 210);
       this.worldGroup.add(hill);
     }
 
@@ -361,24 +524,24 @@ export class WorldManager {
     this.worldGroup.add(beachMesh);
     this.disposableGeos.push(beachGeo);
 
-    // Ocean seabed
+    // Ocean seabed expanded for huge coastal world + 18 km 10,000 KM/H Hypersonic Speedway
     const seabed = new THREE.Mesh(
-      new THREE.PlaneGeometry(4600, 4600),
-      new THREE.MeshStandardMaterial({ color: '#083344', roughness: 0.96, metalness: 0.0 })
+      new THREE.PlaneGeometry(12000, 21000),
+      new THREE.MeshStandardMaterial({ color: '#083344', roughness: 0.98, metalness: 0.0 })
     );
     seabed.rotation.x = -Math.PI / 2;
-    seabed.position.y = -4.5;
+    seabed.position.set(-200, -24.5, 0);
     this.worldGroup.add(seabed);
 
-    // Realistic PBR Pacific Ocean Water — balanced daylight reflectance (no white blowout) + rolling wave swells
+    // Natural coastal Pacific Ocean Water — deep matte-satin surface with zero white specular blowout
     this.waterMaterial = new THREE.MeshStandardMaterial({
-      color: '#0d6e8f',
+      color: '#0e6482',
       normalMap: this.textures.waterNormal,
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      roughness: 0.24,
-      metalness: 0.16,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughness: 0.42,
+      metalness: 0.05,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
     });
     this.waterMaterial.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.waterUniforms.uTime;
@@ -412,10 +575,10 @@ export class WorldManager {
         );
     };
 
-    const waterGeo = new THREE.PlaneGeometry(4400, 4400, 110, 110);
+    const waterGeo = new THREE.PlaneGeometry(11500, 20500, 110, 140);
     this.oceanMesh = new THREE.Mesh(waterGeo, this.waterMaterial);
     this.oceanMesh.rotation.x = -Math.PI / 2;
-    this.oceanMesh.position.set(360, WATER_LEVEL, -60);
+    this.oceanMesh.position.set(-200, WATER_LEVEL, 0);
     this.oceanMesh.receiveShadow = true;
     this.worldGroup.add(this.oceanMesh);
 
@@ -510,13 +673,16 @@ export class WorldManager {
       map: this.textures.roadCrosswalk,
       roughness: 0.82,
       polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
     });
     const intersectionMat = new THREE.MeshStandardMaterial({
       color: '#25272d',
       roughness: 0.82,
       metalness: 0.08,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     this.disposableMats.push(sidewalkMat, crosswalkMat, intersectionMat);
 
@@ -543,7 +709,7 @@ export class WorldManager {
       this.worldGroup.add(swL, swR);
     }
 
-    // East-West roads
+    // East-West roads (generous vertical clearance above NS roads to prevent Z-fighting on older GPUs)
     for (const rz of ROAD_Z) {
       const length = 420;
       const roadGeo = new THREE.PlaneGeometry(ROAD_WIDTH, length);
@@ -554,7 +720,7 @@ export class WorldManager {
       const road = new THREE.Mesh(roadGeo, this.roadMaterial);
       road.rotation.x = -Math.PI / 2;
       road.rotation.z = Math.PI / 2;
-      road.position.set(-40, 0.025, rz);
+      road.position.set(-40, 0.048, rz);
       road.receiveShadow = true;
       this.worldGroup.add(road);
     }
@@ -570,7 +736,7 @@ export class WorldManager {
           intersectionMat
         );
         box.rotation.x = -Math.PI / 2;
-        box.position.set(rx, 0.032, rz);
+        box.position.set(rx, 0.072, rz);
         box.receiveShadow = true;
         this.worldGroup.add(box);
 
@@ -578,7 +744,7 @@ export class WorldManager {
         if (Math.abs(rx) <= 160 && Math.abs(rz) <= 160) {
           const cw1 = new THREE.Mesh(new THREE.PlaneGeometry(ROAD_WIDTH - 1.5, 3.2), crosswalkMat);
           cw1.rotation.x = -Math.PI / 2;
-          cw1.position.set(rx, 0.04, rz + ROAD_WIDTH / 2 + 1.8);
+          cw1.position.set(rx, 0.095, rz + ROAD_WIDTH / 2 + 1.8);
           const cw2 = cw1.clone();
           cw2.position.z = rz - ROAD_WIDTH / 2 - 1.8;
           this.worldGroup.add(cw1, cw2);
@@ -703,6 +869,61 @@ export class WorldManager {
     });
   }
 
+  private getSharedBuildingMaterial(
+    style: 'downtown' | 'artDeco' | 'residential' | 'industrial' | 'civic' | 'villa',
+    tintHex?: string
+  ): THREE.MeshStandardMaterial {
+    const key = `${style}_${tintHex || '#ffffff'}`;
+    let mat = this.sharedBuildingMats.get(key);
+    if (!mat) {
+      const facade = this.textures.facades[style];
+      mat = new THREE.MeshStandardMaterial({
+        map: facade.map,
+        emissiveMap: facade.emissive,
+        normalMap: facade.normal,
+        normalScale: new THREE.Vector2(0.75, 0.75),
+        roughnessMap: facade.roughness,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveIntensity: 0.04,
+        color: tintHex ? new THREE.Color(tintHex) : new THREE.Color('#ffffff'),
+        roughness: style === 'downtown' ? 0.86 : style === 'industrial' ? 0.92 : 0.9,
+        metalness: style === 'downtown' ? 0.1 : style === 'industrial' ? 0.06 : 0.02,
+      });
+      this.sharedBuildingMats.set(key, mat);
+      this.buildingMaterials.push(mat);
+      this.disposableMats.push(mat);
+    }
+    return mat;
+  }
+
+  private getSharedTrimMaterial(colorHex: string): THREE.MeshStandardMaterial {
+    let mat = this.sharedTrimMats.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color: colorHex,
+        roughness: 0.88,
+        metalness: 0.06,
+      });
+      this.sharedTrimMats.set(colorHex, mat);
+      this.disposableMats.push(mat);
+    }
+    return mat;
+  }
+
+  private getOrCreateBuildingChunk(x: number, z: number): THREE.Group {
+    const cx = Math.floor(x / 180);
+    const cz = Math.floor(z / 180);
+    const key = `bld_chunk_${cx}_${cz}`;
+    let g = this.buildingSpatialChunkGroups.get(key);
+    if (!g) {
+      g = new THREE.Group();
+      g.name = key;
+      this.worldGroup.add(g);
+      this.buildingSpatialChunkGroups.set(key, g);
+    }
+    return g;
+  }
+
   private addBuilding(opts: {
     id: string;
     x: number;
@@ -715,109 +936,162 @@ export class WorldManager {
     roofType?: 'flat_hvac' | 'spire' | 'pitched' | 'artdeco_crown' | 'canopy';
     accentColor?: string;
   }) {
-    const facade = this.textures.facades[opts.style];
-    const mat = new THREE.MeshStandardMaterial({
-      map: facade.map,
-      emissiveMap: facade.emissive,
-      normalMap: facade.normal,
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      roughnessMap: facade.roughness,
-      emissive: new THREE.Color('#ffffff'),
-      emissiveIntensity: 0.04,
-      color: opts.tintHex ? new THREE.Color(opts.tintHex) : new THREE.Color('#ffffff'),
-      roughness: opts.style === 'downtown' ? 0.55 : opts.style === 'industrial' ? 0.82 : 0.78,
-      metalness: opts.style === 'downtown' ? 0.62 : opts.style === 'industrial' ? 0.42 : 0.12,
-    });
-    this.buildingMaterials.push(mat);
-    this.disposableMats.push(mat);
+    const mat = this.getSharedBuildingMaterial(opts.style, opts.tintHex);
+    const trimMat = this.getSharedTrimMaterial(opts.accentColor || '#27272a');
 
     const group = new THREE.Group();
     group.position.set(opts.x, 0, opts.z);
 
-    // 1. Rounded Base plinth / ground floor lobby trim
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: opts.accentColor || '#27272a',
-      roughness: 0.48,
-      metalness: 0.3,
-    });
-    const cornerRadius = Math.min(1.6, Math.min(opts.w, opts.d) * 0.11);
-    const base = new THREE.Mesh(
-      this.createRoundedBoxGeometry(opts.w + 0.65, 3.2, opts.d + 0.65, cornerRadius + 0.2, 0.14),
-      trimMat
-    );
-    base.position.y = 1.6;
-    base.castShadow = true;
-    base.receiveShadow = true;
-    group.add(base);
+    // Sculpted non-blocky silhouette: cylindrical glass towers for tall downtown spires, generous curved chamfers for others
+    const isCylindricalTower = opts.style === 'downtown' && opts.h >= 40 && Math.abs(opts.w - opts.d) <= 4;
+    const cornerRadius = Math.min(3.4, Math.min(opts.w, opts.d) * 0.24);
 
-    // 2. Main tower body with smooth rounded architectural corners & chamfered edges
-    const body = new THREE.Mesh(
-      this.createRoundedBoxGeometry(opts.w, opts.h, opts.d, cornerRadius, 0.16, 16),
-      mat
-    );
-    body.position.y = opts.h / 2;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    group.add(body);
-
-    // 3. Rounded Architectural roof & parapet detail
-    const roofParapet = new THREE.Mesh(
-      this.createRoundedBoxGeometry(opts.w + 0.55, 0.85, opts.d + 0.55, cornerRadius + 0.18, 0.12),
-      trimMat
-    );
-    roofParapet.position.y = opts.h + 0.42;
-    group.add(roofParapet);
-
-    if (opts.roofType === 'spire') {
-      const crown = new THREE.Mesh(
-        this.createRoundedBoxGeometry(opts.w * 0.62, opts.h * 0.16, opts.d * 0.62, cornerRadius * 0.8, 0.14),
-        trimMat
-      );
-      crown.position.y = opts.h + opts.h * 0.08;
-      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.55, 11, 10), trimMat);
-      spire.position.y = opts.h + opts.h * 0.16 + 5.5;
-      group.add(crown, spire);
-    } else if (opts.roofType === 'artdeco_crown') {
-      const step1 = new THREE.Mesh(
-        this.createRoundedBoxGeometry(opts.w * 0.74, 2.8, opts.d * 0.74, cornerRadius * 0.9, 0.14),
-        trimMat
-      );
-      step1.position.y = opts.h + 1.4;
-      const step2 = new THREE.Mesh(
-        this.createRoundedBoxGeometry(opts.w * 0.46, 1.8, opts.d * 0.46, cornerRadius * 0.7, 0.12),
-        trimMat
-      );
-      step2.position.y = opts.h + 3.6;
-      const corniceMat = new THREE.MeshStandardMaterial({
-        color: '#d4d4d8',
-        roughness: 0.52,
-        metalness: 0.25,
-      });
-      this.disposableMats.push(corniceMat);
-      const cornice = new THREE.Mesh(
-        this.createRoundedBoxGeometry(opts.w + 0.8, 0.48, opts.d + 0.8, cornerRadius + 0.25, 0.1),
-        corniceMat
-      );
-      cornice.position.y = opts.h + 0.65;
-      group.add(step1, step2, cornice);
-    } else if (opts.roofType === 'pitched') {
-      const roof = new THREE.Mesh(
-        new THREE.ConeGeometry(Math.max(opts.w, opts.d) * 0.74, 4.0, 8),
-        new THREE.MeshStandardMaterial({ color: '#9a3412', roughness: 0.78 })
-      );
-      roof.position.y = opts.h + 2.0;
-      group.add(roof);
+    if (isCylindricalTower) {
+      const r = Math.min(opts.w, opts.d) * 0.5;
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.65, r + 0.9, 3.4, 18), trimMat);
+      base.position.y = 1.7;
+      base.receiveShadow = true;
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.92, r, opts.h, 18), mat);
+      body.position.y = opts.h / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.65, r * 0.9, opts.h * 0.14, 16), trimMat);
+      crown.position.y = opts.h + opts.h * 0.07;
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.52, 12, 10), this.sharedCorniceMat);
+      spire.position.y = opts.h + opts.h * 0.14 + 6;
+      group.add(base, body, crown, spire);
     } else {
-      const hvac = new THREE.Mesh(
-        this.createRoundedBoxGeometry(opts.w * 0.35, 1.8, opts.d * 0.32, 0.35, 0.1),
+      // Sculpted 3D Architectural Building (Zero plain blocks: podium colonnade, cornice floor-ledges, vertical fins & stepped setback!)
+      const podiumH = Math.min(4.2, opts.h * 0.34);
+      const base = new THREE.Mesh(
+        this.createRoundedBoxGeometry(opts.w + 1.0, podiumH, opts.d + 1.0, cornerRadius + 0.25, 0.14),
         trimMat
       );
-      hvac.position.set(opts.w * 0.15, opts.h + 1.2, -opts.d * 0.1);
-      group.add(hvac);
+      base.position.y = podiumH * 0.5;
+      base.castShadow = false;
+      base.receiveShadow = true;
+      group.add(base);
+
+      // Stepped upper shaft for tall buildings (>20m) so silhouette has genuine architectural setbacks
+      const hasSetback = opts.h >= 22;
+      const lowerH = hasSetback ? opts.h * 0.72 : opts.h;
+      const body = new THREE.Mesh(
+        this.createRoundedBoxGeometry(opts.w, lowerH, opts.d, cornerRadius, 0.18, 16),
+        mat
+      );
+      body.position.y = lowerH * 0.5;
+      body.castShadow = opts.h >= 12;
+      body.receiveShadow = true;
+      group.add(body);
+
+      if (hasSetback) {
+        const upperH = opts.h - lowerH;
+        const upperBody = new THREE.Mesh(
+          this.createRoundedBoxGeometry(opts.w * 0.82, upperH, opts.d * 0.82, cornerRadius * 0.8, 0.16, 16),
+          mat
+        );
+        upperBody.position.y = lowerH + upperH * 0.5;
+        upperBody.castShadow = true;
+        upperBody.receiveShadow = true;
+        group.add(upperBody);
+
+        // Setback terrace cornice ring
+        const setbackRing = new THREE.Mesh(
+          this.createRoundedBoxGeometry(opts.w + 0.75, 0.65, opts.d + 0.75, cornerRadius + 0.2, 0.08),
+          this.sharedCorniceMat
+        );
+        setbackRing.position.y = lowerH + 0.25;
+        group.add(setbackRing);
+      }
+
+      // Protruding horizontal floor-slab cornice / balcony ledges for rich 3D daylight shadow relief
+      const ledgeStep = opts.h >= 34 ? 11.5 : 8.5;
+      for (let ly = Math.max(podiumH + 3.2, 6.5); ly < lowerH - 2.4; ly += ledgeStep) {
+        const ledge = new THREE.Mesh(
+          this.createRoundedBoxGeometry(opts.w + 0.85, 0.48, opts.d + 0.85, cornerRadius + 0.18, 0.06),
+          this.sharedCorniceMat
+        );
+        ledge.position.y = ly;
+        group.add(ledge);
+      }
+
+      // Architectural vertical pilaster fins / columns along the main facade faces
+      const finH = lowerH - podiumH * 0.4;
+      if (finH >= 5 && opts.w >= 14) {
+        const finGeo = new THREE.BoxGeometry(0.58, finH, 0.62);
+        this.disposableGeos.push(finGeo);
+        const finOffsets = [-opts.w * 0.34, 0, opts.w * 0.34];
+        for (const fx of finOffsets) {
+          for (const fz of [opts.d * 0.5 + 0.05, -opts.d * 0.5 - 0.05]) {
+            const fin = new THREE.Mesh(finGeo, trimMat);
+            fin.position.set(fx, podiumH * 0.4 + finH * 0.5, fz);
+            group.add(fin);
+          }
+        }
+      }
+
+      // Ground-level entrance awning canopy on street-facing facade
+      if (opts.h <= 32) {
+        const awning = new THREE.Mesh(
+          this.createRoundedBoxGeometry(Math.min(opts.w * 0.52, 10), 0.42, 2.2, 0.2, 0.05),
+          trimMat
+        );
+        awning.position.set(0, 3.6, opts.d * 0.5 + 1.0);
+        group.add(awning);
+      }
+
+      const topW = hasSetback ? opts.w * 0.82 : opts.w;
+      const topD = hasSetback ? opts.d * 0.82 : opts.d;
+      const roofParapet = new THREE.Mesh(
+        this.createRoundedBoxGeometry(topW + 0.65, 0.9, topD + 0.65, cornerRadius + 0.2, 0.12),
+        trimMat
+      );
+      roofParapet.position.y = opts.h + 0.42;
+      group.add(roofParapet);
+
+      if (opts.roofType === 'spire') {
+        const crown = new THREE.Mesh(
+          new THREE.CylinderGeometry(Math.min(topW, topD) * 0.26, Math.min(topW, topD) * 0.38, opts.h * 0.16, 12),
+          trimMat
+        );
+        crown.position.y = opts.h + opts.h * 0.08;
+        const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.5, 11, 8), this.sharedCorniceMat);
+        spire.position.y = opts.h + opts.h * 0.16 + 5.5;
+        group.add(crown, spire);
+      } else if (opts.roofType === 'artdeco_crown') {
+        const step1 = new THREE.Mesh(
+          this.createRoundedBoxGeometry(topW * 0.72, 2.8, topD * 0.72, cornerRadius * 0.85, 0.14),
+          trimMat
+        );
+        step1.position.y = opts.h + 1.4;
+        const dome = new THREE.Mesh(
+          new THREE.SphereGeometry(Math.min(topW, topD) * 0.28, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+          this.sharedCorniceMat
+        );
+        dome.position.y = opts.h + 2.75;
+        group.add(step1, dome);
+      } else if (opts.roofType === 'pitched') {
+        const roof = new THREE.Mesh(
+          new THREE.ConeGeometry(Math.max(topW, topD) * 0.74, 4.2, 4),
+          this.sharedPitchedRoofMat
+        );
+        roof.rotation.y = Math.PI / 4;
+        roof.position.y = opts.h + 2.1;
+        group.add(roof);
+      } else {
+        const hvac = new THREE.Mesh(
+          new THREE.CylinderGeometry(Math.min(topW, topD) * 0.18, Math.min(topW, topD) * 0.2, 1.8, 12),
+          trimMat
+        );
+        hvac.position.set(topW * 0.14, opts.h + 1.1, -topD * 0.1);
+        group.add(hvac);
+      }
     }
 
-    this.worldGroup.add(group);
-    this.colliders.push({
+    // Place inside spatial chunk group for aggressive per-chunk frustum culling!
+    this.getOrCreateBuildingChunk(opts.x, opts.z).add(group);
+
+    const collider: AABBCollider = {
       id: opts.id,
       minX: opts.x - opts.w / 2 - 0.35,
       maxX: opts.x + opts.w / 2 + 0.35,
@@ -826,6 +1100,24 @@ export class WorldManager {
       minZ: opts.z - opts.d / 2 - 0.35,
       maxZ: opts.z + opts.d / 2 + 0.35,
       isBuilding: true,
+    };
+    this.colliders.push(collider);
+    this.buildings.push({
+      id: opts.id,
+      x: opts.x,
+      z: opts.z,
+      w: opts.w,
+      h: opts.h,
+      d: opts.d,
+      group,
+      collider,
+      health: 9999,
+      maxHealth: 9999,
+      destroyed: false,
+      collapseProgress: 0,
+      tiltX: 0,
+      tiltZ: 0,
+      shakeTimer: 0,
     });
   }
 
@@ -848,13 +1140,13 @@ export class WorldManager {
       emissiveMap: tex,
       emissive: new THREE.Color('#fff7e6'),
       emissiveIntensity: 0.0,
-      roughness: 0.62,
-      metalness: 0.15,
+      roughness: 0.9,
+      metalness: 0.02,
     });
     this.neonMaterials.push(mat);
     this.disposableMats.push(mat);
 
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.35), mat);
+    const sign = new THREE.Mesh(this.createRoundedBoxGeometry(w, h, 0.38, 0.18, 0.05, Math.max(w, h)), mat);
     sign.position.set(x, y, z);
     sign.rotation.y = rotY;
     sign.castShadow = true;
@@ -1028,11 +1320,11 @@ export class WorldManager {
     this.addDoorGlow(-116, 103, '#c8a96e');
     this.markers.push({ id: 'm_police', name: 'SBPD Headquarters', district: 'police_hq', x: -116, y: 0, z: 103, kind: 'police', interiorId: 'police', color: '#3b82f6' });
 
-    // 9. SOLANA GENERAL HOSPITAL
-    this.addBuilding({ id: 'hospital_hq', x: 26, z: 118, w: 34, h: 24, d: 26, style: 'civic', tintHex: '#e9ecef', roofType: 'flat_hvac', accentColor: '#9e3f3f' });
-    this.addNeonSign('SOLANA GENERAL', '24H MEDICAL CENTER', 26, 6.6, 104.5, 0, '#27292e', '#e2b4b4', 11.5, 2.8);
-    this.addDoorGlow(26, 102, '#c8a96e');
-    this.markers.push({ id: 'm_hospital', name: 'Solana General Hospital', district: 'hospital', x: 26, y: 0, z: 102, kind: 'hospital', interiorId: 'hospital', color: '#ef4444' });
+    // 9. GRAND SOLANA GENERAL MEDICAL CENTER CAMPUS + REALISTIC HOUSES & STREET SHOPS
+    const boundSign = this.addNeonSign.bind(this);
+    const boundDoor = this.addDoorGlow.bind(this);
+    buildHospitalCampusExterior(this.worldGroup, this.colliders, this.markers, boundSign, boundDoor);
+    buildRealisticNeighborhoodsAndShops(this.worldGroup, this.colliders, this.markers, boundSign, boundDoor);
 
     // 10. GAS STATION & BAY MART CONVENIENCE STORE
     this.addBuilding({ id: 'bay_mart', x: -198, z: 34, w: 22, h: 8.5, d: 18, style: 'civic', tintHex: '#e6e0d2', roofType: 'flat_hvac', accentColor: '#3a6647' });
@@ -1402,21 +1694,21 @@ export class WorldManager {
     ramp.receiveShadow = true;
     this.worldGroup.add(ramp);
 
-    // Safehouse Villa Building (x: 214, z: -284)
-    const villaMat = new THREE.MeshStandardMaterial({ color: '#ede5d8', roughness: 0.68 });
-    const glassMat = new THREE.MeshPhysicalMaterial({ color: '#475c6e', roughness: 0.12, metalness: 0.25, clearcoat: 0.85 });
-    const woodMat = new THREE.MeshStandardMaterial({ color: '#6b4423', roughness: 0.78 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: '#3b4a46', roughness: 0.65 });
+    // Safehouse Villa Building (x: 214, z: -284) — smooth matte architectural limestone & rounded edges
+    const villaMat = new THREE.MeshStandardMaterial({ color: '#ede5d8', roughness: 0.9, metalness: 0.0 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: '#3b4e5e', roughness: 0.45, metalness: 0.08 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: '#6b4423', roughness: 0.88, metalness: 0.0 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: '#3b4a46', roughness: 0.88, metalness: 0.02 });
 
-    const villaBody = new THREE.Mesh(new THREE.BoxGeometry(24, 7.5, 18), villaMat);
+    const villaBody = new THREE.Mesh(this.createRoundedBoxGeometry(24, 7.5, 18, 0.9, 0.14), villaMat);
     villaBody.position.set(214, 2.2 + 3.75, -286);
     villaBody.castShadow = true;
     villaBody.receiveShadow = true;
-    const villaGlass = new THREE.Mesh(new THREE.BoxGeometry(18, 4.5, 0.3), glassMat);
+    const villaGlass = new THREE.Mesh(this.createRoundedBoxGeometry(18, 4.5, 0.35, 0.15, 0.04), glassMat);
     villaGlass.position.set(214, 2.2 + 3.6, -276.8);
-    const villaRoof = new THREE.Mesh(new THREE.BoxGeometry(26, 0.8, 20), roofMat);
+    const villaRoof = new THREE.Mesh(this.createRoundedBoxGeometry(26, 0.85, 20, 1.0, 0.12), roofMat);
     villaRoof.position.set(214, 2.2 + 7.8, -286);
-    const infinityPool = new THREE.Mesh(new THREE.BoxGeometry(12, 0.4, 7), new THREE.MeshStandardMaterial({ color: '#2b7a94', roughness: 0.12, metalness: 0.15 }));
+    const infinityPool = new THREE.Mesh(this.createRoundedBoxGeometry(12, 0.4, 7, 0.5, 0.05), new THREE.MeshStandardMaterial({ color: '#2b7a94', roughness: 0.44, metalness: 0.04 }));
     infinityPool.position.set(234, 2.22, -280);
     this.worldGroup.add(villaBody, villaGlass, villaRoof, infinityPool);
 
@@ -1593,25 +1885,94 @@ export class WorldManager {
   }
 
   private buildAirportAndPortProps() {
-    // SOLANA INTERNATIONAL AIRPORT (z = 175..260, x = -70..55)
+    // MEGA SOLANA INTERNATIONAL AIRPORT (Dual Runways, Multi-Gate Glass Concourse, 3 Hangars & Live Airspace)
     const runwayMat = new THREE.MeshStandardMaterial({
       map: this.textures.runwayTarmac,
       roughness: 0.86,
       metalness: 0.05,
     });
-    // Extended South Airport Runway + Aviation Charter Terminal
-    const runway = new THREE.Mesh(new THREE.PlaneGeometry(26, 220), runwayMat);
-    runway.rotation.x = -Math.PI / 2;
-    runway.rotation.z = Math.PI / 2;
-    runway.position.set(-10, 0.05, 360);
-    runway.receiveShadow = true;
-    this.worldGroup.add(runway);
+    const apronMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.88, metalness: 0.04 });
+    const stripeMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.55 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: '#7dd3fc', roughness: 0.1, metalness: 0.32, emissive: '#0284c7', emissiveIntensity: 0.25 });
+    const hangarMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.45, metalness: 0.45 });
+    const beaconGlowMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#38bdf8', emissiveIntensity: 2.2 });
 
-    // Airport Terminal & Control Tower
-    this.addBuilding({ id: 'airport_term', x: -20, z: 186, w: 46, h: 12, d: 18, style: 'downtown', tintHex: '#d8dce0', roofType: 'flat_hvac', accentColor: '#4b5563' });
-    this.addNeonSign('SOLANA INTL AIRPORT', 'TERMINAL A • DEPARTURES', -20, 6.2, 176.5, 0, '#1f2937', '#d8dee9', 12, 2.6);
+    // Wide Airport Tarmac Apron Pad
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(360, 290), apronMat);
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.set(-40, 0.02, 345);
+    apron.receiveShadow = true;
+    this.worldGroup.add(apron);
 
-    // Solana Aviation Charter / Flight School Hangar (x: -10, z: 330)
+    // Runway 09L/27R (360m long) + Runway 09R/27L (380m long for heavy widebodies)
+    const runway1 = new THREE.Mesh(new THREE.PlaneGeometry(28, 360), runwayMat);
+    runway1.rotation.x = -Math.PI / 2;
+    runway1.rotation.z = Math.PI / 2;
+    runway1.position.set(-40, 0.05, 365);
+    runway1.receiveShadow = true;
+    this.worldGroup.add(runway1);
+
+    const runway2 = new THREE.Mesh(new THREE.PlaneGeometry(30, 380), runwayMat);
+    runway2.rotation.x = -Math.PI / 2;
+    runway2.rotation.z = Math.PI / 2;
+    runway2.position.set(-40, 0.05, 445);
+    runway2.receiveShadow = true;
+    this.worldGroup.add(runway2);
+
+    // Taxiway connectors & instanced runway edge strobe markers
+    for (const tx of [-175, -90, 0, 95]) {
+      const taxi = new THREE.Mesh(new THREE.PlaneGeometry(16, 150), runwayMat);
+      taxi.rotation.x = -Math.PI / 2;
+      taxi.position.set(tx, 0.04, 385);
+      this.worldGroup.add(taxi);
+    }
+    const strobeGeo = new THREE.BoxGeometry(0.6, 0.35, 0.6);
+    const strobeInst = new THREE.InstancedMesh(strobeGeo, beaconGlowMat, 36);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < 18; i++) {
+      const rx = -210 + i * 20;
+      dummy.position.set(rx, 0.2, 350);
+      dummy.updateMatrix();
+      strobeInst.setMatrixAt(i * 2, dummy.matrix);
+      dummy.position.set(rx, 0.2, 460);
+      dummy.updateMatrix();
+      strobeInst.setMatrixAt(i * 2 + 1, dummy.matrix);
+    }
+    strobeInst.instanceMatrix.needsUpdate = true;
+    this.worldGroup.add(strobeInst);
+
+    // Main Multi-Gate Airport Terminal + Concourse Jetbridges
+    this.addBuilding({ id: 'airport_term', x: -20, z: 186, w: 68, h: 14, d: 22, style: 'downtown', tintHex: '#e2e8f0', roofType: 'flat_hvac', accentColor: '#0ea5e9' });
+    this.addNeonSign('SOLANA INTL AIRPORT', 'TERMINALS A & B • INTERNATIONAL', -20, 7.6, 174.5, 0, '#0f172a', '#38bdf8', 14, 3.0);
+
+    for (const gx of [-42, -16, 10]) {
+      const concourse = new THREE.Mesh(new THREE.BoxGeometry(10, 4.2, 18), glassMat);
+      concourse.position.set(gx, 4.2, 206);
+      this.worldGroup.add(concourse);
+    }
+
+    // 3 Aviation Hangars along North Apron (with open-style bays & illuminated markings)
+    for (const [hi, hx] of [[-125], [-55], [45]].map((v, i) => [i, v[0]] as [number, number])) {
+      const hangar = new THREE.Mesh(new THREE.CylinderGeometry(13, 13, 24, 16, 1, false, 0, Math.PI), hangarMat);
+      hangar.rotation.z = Math.PI / 2;
+      hangar.rotation.y = Math.PI / 2;
+      hangar.position.set(hx, 0, 272);
+      hangar.castShadow = true;
+      hangar.receiveShadow = true;
+      this.worldGroup.add(hangar);
+      this.colliders.push({
+        id: `airport_hangar_${hi}`,
+        minX: hx - 13.2,
+        maxX: hx + 13.2,
+        minY: 0,
+        maxY: 13,
+        minZ: 259,
+        maxZ: 285,
+        isBuilding: true,
+      });
+    }
+
+    // Solana Aviation Charter / Flight School Hangar (x: -10, z: 312)
     this.addBuilding({ id: 'flight_school_hq', x: -10, z: 312, w: 26, h: 10, d: 18, style: 'civic', tintHex: '#dfe3e8', roofType: 'artdeco_crown', accentColor: '#475569' });
     this.addNeonSign('SOLANA AVIATION', 'CHARTER & FLIGHT SCHOOL', -10, 5.5, 321.5, Math.PI, '#1e293b', '#cbd5e1', 11, 2.5);
     this.addDoorGlow(-10, 326, '#c8a96e');
@@ -1628,32 +1989,64 @@ export class WorldManager {
       color: '#38bdf8',
     });
 
+    // ATC Control Tower + Spinning Radar Dish
     const towerMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.45, metalness: 0.3 });
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3.2, 26, 8), towerMat);
-    shaft.position.set(22, 13, 186);
-    const cab = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 3.6, 4.5, 8), new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.15, metalness: 0.7 }));
-    cab.position.set(22, 27, 186);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.6, 30, 8), towerMat);
+    shaft.position.set(28, 15, 186);
+    const cab = new THREE.Mesh(new THREE.CylinderGeometry(5.8, 4.0, 4.8, 8), new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.15, metalness: 0.7 }));
+    cab.position.set(28, 31, 186);
     this.worldGroup.add(shaft, cab);
 
-    // Parked Composite Airliner Jet on Tarmac
-    const jet = new THREE.Group();
+    const radarGrp = new THREE.Group();
+    radarGrp.position.set(28, 35, 186);
+    const radarBar = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.5, 0.35), beaconGlowMat);
+    radarGrp.add(radarBar);
+    this.worldGroup.add(radarGrp);
+    this.radarDish = radarGrp;
+
+    // Static Gate-Parked Showpiece Airliners + Overhead Animated Airliners
     const whiteJet = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.25, metalness: 0.45 });
     const blueStripe = new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.35, metalness: 0.4 });
-    const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 24, 14), whiteJet);
-    fuselage.rotation.z = Math.PI / 2;
-    fuselage.position.y = 3.2;
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(2.1, 5, 14), whiteJet);
-    nose.rotation.z = -Math.PI / 2;
-    nose.position.set(14.5, 3.2, 0);
-    const wings = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.4, 24), whiteJet);
-    wings.position.set(1, 2.6, 0);
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(4.2, 6.2, 0.5), blueStripe);
-    tail.position.set(-10.5, 6.2, 0);
-    jet.add(fuselage, nose, wings, tail);
-    jet.position.set(-35, 0, 212);
-    this.worldGroup.add(jet);
+    const crimsonStripe = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.35, metalness: 0.4 });
+    const makeStaticAirliner = (accentMat: THREE.Material) => {
+      const j = new THREE.Group();
+      const fuselage = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.65, 20, 14), whiteJet);
+      fuselage.rotation.z = Math.PI / 2;
+      fuselage.position.y = 2.8;
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(1.75, 4.4, 14), whiteJet);
+      nose.rotation.z = -Math.PI / 2;
+      nose.position.set(12.2, 2.8, 0);
+      const wings = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.34, 21), whiteJet);
+      wings.position.set(0.8, 2.3, 0);
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(3.4, 5.2, 0.45), accentMat);
+      tail.position.set(-8.8, 5.3, 0);
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(17.5, 0.3, 3.55), stripeMat);
+      stripe.position.set(0, 2.8, 0);
+      j.add(fuselage, nose, wings, tail, stripe);
+      return j;
+    };
 
-    this.markers.push({ id: 'm_airport', name: 'Solana Intl. Airport', district: 'airport', x: -20, y: 0, z: 185, kind: 'airport', color: '#a78bfa' });
+    const gatePlane1 = makeStaticAirliner(blueStripe);
+    gatePlane1.position.set(-44, 0, 224);
+    gatePlane1.rotation.y = Math.PI * 0.5;
+    const gatePlane2 = makeStaticAirliner(crimsonStripe);
+    gatePlane2.position.set(-14, 0, 226);
+    gatePlane2.rotation.y = Math.PI * 0.5;
+    const gatePlane3 = makeStaticAirliner(blueStripe);
+    gatePlane3.position.set(14, 0, 224);
+    gatePlane3.rotation.y = Math.PI * 0.5;
+    this.worldGroup.add(gatePlane1, gatePlane2, gatePlane3);
+
+    // 2 Overhead Animated Airliners banking smoothly above Solana Intl Airport
+    const airlinerA = makeStaticAirliner(blueStripe);
+    const airlinerB = makeStaticAirliner(crimsonStripe);
+    this.worldGroup.add(airlinerA, airlinerB);
+    this.overheadPlanes.push(
+      { group: airlinerA, cx: -20, cz: 380, rx: 320, rz: 190, alt: 98, speed: 0.16, phase: 0 },
+      { group: airlinerB, cx: 40, cz: 310, rx: 410, rz: 240, alt: 128, speed: -0.13, phase: 2.8 }
+    );
+
+    this.markers.push({ id: 'm_airport', name: 'Solana Intl. Airport (Dual Runways)', district: 'airport', x: -20, y: 0, z: 185, kind: 'airport', color: '#a78bfa' });
 
     // SOLANA COMMERCIAL PORT (x = 85..155, z = 175..235)
     const containerColors = ['#dc2626', '#2563eb', '#16a34a', '#ea580c', '#0891b2'];
@@ -1689,6 +2082,197 @@ export class WorldManager {
 
     this.markers.push({ id: 'm_port', name: 'Solana Commercial Port', district: 'port', x: 112, y: 0, z: 205, kind: 'port', color: '#22d3ee' });
     this.markers.push({ id: 'm_beach', name: 'Golden Coast Beach', district: 'beach', x: 175, y: 0, z: 0, kind: 'beach', color: '#fbbf24' });
+  }
+
+  private buildRailwayAndMarina() {
+    // =========================================================================
+    // 1. SOLANA CENTRAL <-> KOCHI EXPRESS RAILWAY NETWORK & LIVE TRAINS
+    // =========================================================================
+    const railGroup = new THREE.Group();
+    railGroup.name = 'chunk_railway_network';
+
+    const ballastMat = new THREE.MeshStandardMaterial({ color: '#475569', roughness: 0.92, metalness: 0.05 });
+    const steelRailMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.25, metalness: 0.85 });
+    const sleeperMat = new THREE.MeshStandardMaterial({ color: '#451a03', roughness: 0.88 });
+    const platformMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.78 });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: '#38bdf8', roughness: 0.14, metalness: 0.36, transparent: true, opacity: 0.72 });
+    const pillarMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.82 });
+    const emeraldGlowMat = new THREE.MeshStandardMaterial({ color: '#22c55e', emissive: '#22c55e', emissiveIntensity: 1.8 });
+
+    // Continuous dual-track railway bed along z = -242 (x: -260 .. 1200), crossing the sea via concrete viaduct piers!
+    const railZ = -242;
+    const trackLen = 1460;
+    const trackBed = new THREE.Mesh(new THREE.BoxGeometry(trackLen, 0.36, 9.2), ballastMat);
+    trackBed.position.set(470, 0.18, railZ);
+    trackBed.receiveShadow = true;
+    railGroup.add(trackBed);
+
+    // 4 Continuous Steel Rails (2 tracks side-by-side: Northbound/Westbound at z = -244.2, Eastbound at z = -239.8)
+    for (const rz of [railZ - 2.9, railZ - 1.5, railZ + 1.5, railZ + 2.9]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(trackLen, 0.18, 0.16), steelRailMat);
+      rail.position.set(470, 0.45, rz);
+      railGroup.add(rail);
+    }
+
+    // Instanced Wooden Crossties (180 sleepers with 1 draw call!)
+    const sleeperGeo = new THREE.BoxGeometry(0.45, 0.14, 8.2);
+    const sleeperInst = new THREE.InstancedMesh(sleeperGeo, sleeperMat, 180);
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < 180; i++) {
+      dummy.position.set(-255 + i * 8.1, 0.38, railZ);
+      dummy.updateMatrix();
+      sleeperInst.setMatrixAt(i, dummy.matrix);
+    }
+    sleeperInst.instanceMatrix.needsUpdate = true;
+    railGroup.add(sleeperInst);
+
+    // Concrete Ocean Viaduct Piers across water span (x: 205 .. 1135)
+    const pierGeo = new THREE.BoxGeometry(2.6, 5.2, 7.6);
+    const pierInst = new THREE.InstancedMesh(pierGeo, pillarMat, 24);
+    for (let i = 0; i < 24; i++) {
+      dummy.position.set(220 + i * 38, -2.5, railZ);
+      dummy.updateMatrix();
+      pierInst.setMatrixAt(i, dummy.matrix);
+    }
+    pierInst.instanceMatrix.needsUpdate = true;
+    railGroup.add(pierInst);
+
+    // Kochi Station Spur Link (from viaduct z = -242 down to Kochi Express Station at (1180, 1.2, -165))
+    const spurBed = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.45, 92), ballastMat);
+    spurBed.position.set(1180, 0.45, -200);
+    railGroup.add(spurBed);
+
+    // SOLANA CENTRAL RAILWAY STATION (-95, 0, -245)
+    const solPlat = new THREE.Mesh(new THREE.BoxGeometry(58, 0.85, 11), platformMat);
+    solPlat.position.set(-95, 0.42, -252);
+    solPlat.receiveShadow = true;
+    const solHall = new THREE.Mesh(new THREE.BoxGeometry(46, 8.5, 13), platformMat);
+    solHall.position.set(-95, 4.25, -262);
+    solHall.castShadow = true;
+    const solCanopy = new THREE.Mesh(new THREE.BoxGeometry(56, 0.45, 16), canopyMat);
+    solCanopy.position.set(-95, 7.6, -249);
+    const solPad = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 0.14, 18), emeraldGlowMat);
+    solPad.position.set(-95, 0.88, -248);
+    railGroup.add(solPlat, solHall, solCanopy, solPad);
+    this.colliders.push({
+      id: 'railway_solana_hall',
+      minX: -119,
+      maxX: -71,
+      minY: 0,
+      maxY: 9,
+      minZ: -269,
+      maxZ: -255,
+      isBuilding: true,
+    });
+    this.addNeonSign('SOLANA CENTRAL RAIL', 'EXPRESS TO KOCHI • BOARD [E]', -95, 9.6, -255, 0, '#0f172a', '#22d3ee', 14, 2.8);
+
+    // KOCHI EXPRESS RAILWAY STATION (1180, 1.2, -165)
+    const kochiPlat = new THREE.Mesh(new THREE.BoxGeometry(44, 0.85, 12), platformMat);
+    kochiPlat.position.set(1180, 1.62, -165);
+    const kochiRoof = new THREE.Mesh(new THREE.ConeGeometry(16, 4.8, 4), new THREE.MeshStandardMaterial({ color: '#c2410c', roughness: 0.82 }));
+    kochiRoof.rotation.y = Math.PI / 4;
+    kochiRoof.position.set(1180, 8.2, -165);
+    const kochiPad = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 0.14, 18), emeraldGlowMat);
+    kochiPad.position.set(1180, 2.08, -165);
+    railGroup.add(kochiPlat, kochiRoof, kochiPad);
+    this.addNeonSign('KOCHI EXPRESS STATION', 'KERALA RAIL • TO SOLANA [E]', 1180, 6.8, -158, 0, '#14532d', '#fde047', 13, 2.6);
+
+    // GOLDEN COAST YACHT MARINA PIER (x = 202..246, z = 65)
+    const woodMat = new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.82 });
+    const marinaPier = new THREE.Mesh(new THREE.BoxGeometry(44, 0.55, 7.2), woodMat);
+    marinaPier.position.set(224, 0.25, 65);
+    marinaPier.receiveShadow = true;
+    railGroup.add(marinaPier);
+    for (let px = 208; px <= 244; px += 9) {
+      for (const pz of [62, 68]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 3.6, 8), woodMat);
+        post.position.set(px, -0.4, pz);
+        railGroup.add(post);
+      }
+    }
+    this.addNeonSign('GOLDEN COAST MARINA', 'WALKABLE YACHT CHARTER', 206, 4.2, 65, Math.PI / 2, '#0c4a6e', '#38bdf8', 9, 2.2);
+
+    this.worldGroup.add(railGroup);
+    const box = new THREE.Box3().setFromObject(railGroup);
+    const sphere = new THREE.Sphere();
+    box.getBoundingSphere(sphere);
+    sphere.radius += 24;
+    this.spatialChunks.push({
+      id: 'chunk_railway_network',
+      group: railGroup,
+      sphere,
+      maxDistSq: 1800 * 1800,
+    });
+
+    // 2 Animated 5-Car Express Trains added directly to this.worldGroup (NEVER frozen in spatialChunks!)
+    const makeExpressTrain = (locoColor: string) => {
+      const train = new THREE.Group();
+      const locoMat = new THREE.MeshStandardMaterial({ color: locoColor, roughness: 0.3, metalness: 0.45 });
+      const coachMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.35, metalness: 0.25 });
+      const glassBandMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.15, metalness: 0.75 });
+      const bogieMat = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.8 });
+      const headlampMat = new THREE.MeshBasicMaterial({ color: '#fef08a' });
+
+      // Lead Aero Locomotive + 4 Passenger Coaches
+      for (let c = 0; c < 5; c++) {
+        const ox = c === 0 ? 0 : -c * 14.2;
+        const isLoco = c === 0;
+        const car = new THREE.Mesh(new THREE.BoxGeometry(13.2, 3.3, 3.1), isLoco ? locoMat : coachMat);
+        car.position.set(ox, 2.35, 0);
+        car.castShadow = true;
+        const winBand = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.9, 3.16), glassBandMat);
+        winBand.position.set(ox, 2.7, 0);
+        const bogie = new THREE.Mesh(new THREE.BoxGeometry(12.2, 0.65, 2.6), bogieMat);
+        bogie.position.set(ox, 0.65, 0);
+        train.add(car, winBand, bogie);
+        if (isLoco) {
+          const nose = new THREE.Mesh(new THREE.ConeGeometry(1.75, 4.2, 6), locoMat);
+          nose.rotation.z = -Math.PI / 2;
+          nose.position.set(8.6, 2.1, 0);
+          const lamp = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 10), headlampMat);
+          lamp.position.set(9.8, 1.9, 0);
+          train.add(nose, lamp);
+        }
+      }
+      return train;
+    };
+
+    const trainEast = makeExpressTrain('#0284c7');
+    trainEast.position.set(-120, 0.25, railZ + 2.2);
+    const trainWest = makeExpressTrain('#dc2626');
+    trainWest.position.set(780, 0.25, railZ - 2.2);
+    trainWest.rotation.y = Math.PI;
+    this.worldGroup.add(trainEast, trainWest);
+    this.expressTrains.push(
+      { group: trainEast, dir: 1, t: 0.15, speed: 0.032 },
+      { group: trainWest, dir: -1, t: 0.72, speed: 0.032 }
+    );
+
+    this.markers.push(
+      { id: 'm_railway_solana', name: 'Solana Central Railway Station', district: 'railway_central', x: -95, y: 0.8, z: -248, kind: 'transit', color: '#22d3ee' },
+      { id: 'm_railway_kochi', name: 'Kochi Express Railway Station', district: 'kerala_kochi', x: 1180, y: 2.0, z: -165, kind: 'transit', color: '#facc15' },
+      { id: 'm_yacht_marina', name: 'Golden Coast Yacht Marina', district: 'yacht_marina', x: 224, y: 0.5, z: 65, kind: 'port', color: '#38bdf8' }
+    );
+  }
+
+  public getNearestTrainPrompt(x: number, z: number): { label: string; station: 'solana' | 'kochi' } | null {
+    if (Math.hypot(x - -95, z - -248) < 10) {
+      return { label: 'Board Express Train to Kochi Station', station: 'solana' };
+    }
+    if (Math.hypot(x - 1180, z - -165) < 10) {
+      return { label: 'Board Express Train to Solana Central', station: 'kochi' };
+    }
+    return null;
+  }
+
+  public getTrainFastTravelTarget(x: number, z: number): { x: number; y: number; z: number; destinationName: string } | null {
+    if (Math.hypot(x - -95, z - -248) < 10) {
+      return { x: 1180, y: 2.2, z: -165, destinationName: 'Kochi Express Station (Kerala)' };
+    }
+    if (Math.hypot(x - 1180, z - -165) < 10) {
+      return { x: -95, y: 1.0, z: -248, destinationName: 'Solana Central Railway Station' };
+    }
+    return null;
   }
 
   private buildInstancedCityProps() {
@@ -1773,7 +2357,7 @@ export class WorldManager {
 
     const frondsPerTree = 7;
     const frondInst = new THREE.InstancedMesh(frondGeo, frondMat, palmPositions.length * frondsPerTree);
-    frondInst.castShadow = true;
+    frondInst.castShadow = false;
 
     const dummy = new THREE.Object3D();
     const frondDummy = new THREE.Object3D();
@@ -1838,8 +2422,8 @@ export class WorldManager {
     const oakLeafC = new THREE.InstancedMesh(oakCanopyC, oakLeafMat, oakPositions.length);
     oakTrunks.castShadow = true;
     oakLeafA.castShadow = true;
-    oakLeafB.castShadow = true;
-    oakLeafC.castShadow = true;
+    oakLeafB.castShadow = false;
+    oakLeafC.castShadow = false;
 
     oakPositions.forEach((o, i) => {
       dummy.position.set(o.x, 0, o.z);
@@ -2187,6 +2771,37 @@ export class WorldManager {
     ];
 
     specs.forEach((s, idx) => {
+      // Dedicated expansive 48m × 38m multi-wing Hospital interior isolated at oz = -90 so it never overlaps adjacent rooms
+      if (s.id === 'hospital') {
+        const hox = 126;
+        const hoy = -80;
+        const hoz = -90;
+        const hospColliders: AABBCollider[] = [];
+        const grand = buildGrandHospitalInterior(
+          this.interiorGroup,
+          hox,
+          hoy,
+          hoz,
+          hospColliders,
+          this.hospitalNpcs
+        );
+        this.interiors.set('hospital', {
+          id: 'hospital',
+          name: 'Solana General Medical Center',
+          origin: new THREE.Vector3(hox, hoy, hoz),
+          spawnPos: grand.spawnPos,
+          exitDoorPos: grand.exitDoorPos,
+          counterPos: grand.counterPos,
+          counterActionLabel: 'Hospital Reception & Emergency Triage ($100)',
+          returnPos: new THREE.Vector3(26, 0, 99),
+          width: grand.width,
+          depth: grand.depth,
+          extraStations: grand.extraStations,
+        });
+        this.interiorColliders.set('hospital', hospColliders);
+        return;
+      }
+
       const ox = idx * 42;
       const oy = -80;
       const oz = 0;
@@ -2657,6 +3272,916 @@ export class WorldManager {
     );
   }
 
+  private buildMegaWorldExpansion() {
+    // Load our 4 generated photorealistic artwork textures once (strictly matte non-shiny print finish)
+    const loader = new THREE.TextureLoader();
+    const loadPhotoMat = (url: string) => {
+      const tex = loader.load(url);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 16;
+      this.disposableTex.push(tex);
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.94,
+        metalness: 0.0,
+      });
+      this.disposableMats.push(mat);
+      return mat;
+    };
+
+    const photoMats = {
+      mach: loadPhotoMat(machHyperjetImg),
+      drift: loadPhotoMat(coastalDriftImg),
+      solana: loadPhotoMat(solanaBayImg),
+      cafe: loadPhotoMat(motorsportCafeImg),
+    };
+
+    const matteAsphaltMat = new THREE.MeshStandardMaterial({
+      map: this.textures.roadAsphalt,
+      roughness: 0.95,
+      metalness: 0.0,
+      color: '#2d3036',
+    });
+    const saltFlatMat = new THREE.MeshStandardMaterial({
+      color: '#d4cab7',
+      roughness: 0.97,
+      metalness: 0.0,
+    });
+    const concreteMat = new THREE.MeshStandardMaterial({
+      color: '#73767d',
+      roughness: 0.93,
+      metalness: 0.02,
+    });
+    const darkSteelMat = new THREE.MeshStandardMaterial({
+      color: '#27292e',
+      roughness: 0.84,
+      metalness: 0.14,
+    });
+    const curbRedMat = new THREE.MeshStandardMaterial({ color: '#b8322c', roughness: 0.9, metalness: 0.0 });
+    const curbWhiteMat = new THREE.MeshStandardMaterial({ color: '#d8d8dc', roughness: 0.9, metalness: 0.0 });
+    const laneStripeMat = new THREE.MeshStandardMaterial({ color: '#e5e0d0', roughness: 0.94, metalness: 0.0 });
+    const yellowStripeMat = new THREE.MeshStandardMaterial({ color: '#d9a436', roughness: 0.94, metalness: 0.0 });
+    const pierMat = new THREE.MeshStandardMaterial({ color: '#61666e', roughness: 0.94, metalness: 0.02 });
+    this.disposableMats.push(
+      matteAsphaltMat,
+      saltFlatMat,
+      concreteMat,
+      darkSteelMat,
+      curbRedMat,
+      curbWhiteMat,
+      laneStripeMat,
+      yellowStripeMat,
+      pierMat
+    );
+
+    // Helper: Rounded-frame matte Photo Billboard (zero plastic shine!)
+    const addPhotoBillboard = (
+      x: number,
+      z: number,
+      rotY: number,
+      w: number,
+      h: number,
+      poleH: number,
+      mat: THREE.MeshStandardMaterial
+    ) => {
+      const g = new THREE.Group();
+      g.position.set(x, 0, z);
+      g.rotation.y = rotY;
+
+      const postGeo = new THREE.CylinderGeometry(0.28, 0.34, poleH, 10);
+      this.disposableGeos.push(postGeo);
+      const postL = new THREE.Mesh(postGeo, darkSteelMat);
+      postL.position.set(-w * 0.34, poleH * 0.5, 0);
+      const postR = new THREE.Mesh(postGeo, darkSteelMat);
+      postR.position.set(w * 0.34, poleH * 0.5, 0);
+
+      const frame = new THREE.Mesh(this.createRoundedBoxGeometry(w + 1.0, h + 1.0, 0.72, 0.55, 0.12), darkSteelMat);
+      frame.position.set(0, poleH + h * 0.5 - 0.3, 0);
+      frame.castShadow = true;
+      frame.receiveShadow = true;
+
+      const photoGeo = new THREE.PlaneGeometry(w, h);
+      this.disposableGeos.push(photoGeo);
+      const frontPhoto = new THREE.Mesh(photoGeo, mat);
+      frontPhoto.position.set(0, poleH + h * 0.5 - 0.3, 0.38);
+      const backPhoto = new THREE.Mesh(photoGeo, mat);
+      backPhoto.rotation.y = Math.PI;
+      backPhoto.position.set(0, poleH + h * 0.5 - 0.3, -0.38);
+
+      g.add(postL, postR, frame, frontPhoto, backPhoto);
+      this.worldGroup.add(g);
+    };
+
+    // Helper: Matte Rounded Highway Segment with subtle dashed lane lines
+    const addHighwaySlab = (x: number, z: number, w: number, d: number, y = 0.03) => {
+      const slab = new THREE.Mesh(this.createRoundedBoxGeometry(w, 0.55, d, 2.2, 0.1, 24), matteAsphaltMat);
+      slab.position.set(x, y - 0.25, z);
+      slab.receiveShadow = true;
+      this.worldGroup.add(slab);
+    };
+
+    // =========================================================================
+    // 1. MACH 1000 SALT FLATS & 2.4 KM SUPERSONIC SPEED RUNWAY (x = -1380..-950)
+    // =========================================================================
+    const saltApron = new THREE.Mesh(new THREE.PlaneGeometry(460, 2680), saltFlatMat);
+    saltApron.rotation.x = -Math.PI / 2;
+    saltApron.position.set(-1160, 0.005, -20);
+    saltApron.receiveShadow = true;
+    this.worldGroup.add(saltApron);
+
+    // 2.4km wide matte asphalt runway (44m wide x 2380m long)
+    addHighwaySlab(-1160, -20, 44, 2380, 0.04);
+
+    // Center yellow double stripe + edge white lines
+    const centerLine = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 2340), yellowStripeMat);
+    centerLine.rotation.x = -Math.PI / 2;
+    centerLine.position.set(-1160, 0.06, -20);
+    this.worldGroup.add(centerLine);
+    for (const edgeOff of [-20.5, 20.5]) {
+      const edgeLine = new THREE.Mesh(new THREE.PlaneGeometry(0.45, 2340), laneStripeMat);
+      edgeLine.rotation.x = -Math.PI / 2;
+      edgeLine.position.set(-1160 + edgeOff, 0.06, -20);
+      this.worldGroup.add(edgeLine);
+    }
+
+    // Rounded overhead Speed-Gate Arches with real Mach 1000 & Drift artwork along the 2.4km strip
+    const gateZs = [920, 460, 0, -460, -920];
+    gateZs.forEach((gz, idx) => {
+      const archGroup = new THREE.Group();
+      archGroup.position.set(-1160, 0, gz);
+      const pillarL = new THREE.Mesh(this.createRoundedBoxGeometry(2.4, 15, 2.4, 0.45, 0.1), concreteMat);
+      pillarL.position.set(-24.5, 7.5, 0);
+      const pillarR = pillarL.clone();
+      pillarR.position.x = 24.5;
+      const beam = new THREE.Mesh(this.createRoundedBoxGeometry(52, 3.6, 2.2, 0.55, 0.12), darkSteelMat);
+      beam.position.set(0, 15.8, 0);
+      const bannerGeo = new THREE.PlaneGeometry(24, 6.5);
+      this.disposableGeos.push(bannerGeo);
+      const bannerMat = idx % 2 === 0 ? photoMats.mach : photoMats.drift;
+      const bannerF = new THREE.Mesh(bannerGeo, bannerMat);
+      bannerF.position.set(0, 17.5, 1.15);
+      const bannerB = new THREE.Mesh(bannerGeo, bannerMat);
+      bannerB.rotation.y = Math.PI;
+      bannerB.position.set(0, 17.5, -1.15);
+      archGroup.add(pillarL, pillarR, beam, bannerF, bannerB);
+      this.worldGroup.add(archGroup);
+    });
+
+    // =========================================================================
+    // 1B. QUANTUM 10,000 KM/H 18 KM HYPERSONIC SPEEDWAY (x = -2380, z = -9000..9000)
+    // =========================================================================
+    const quantumCyanMat = new THREE.MeshStandardMaterial({
+      color: '#22d3ee',
+      emissive: '#06b6d4',
+      emissiveIntensity: 1.5,
+      roughness: 0.35,
+    });
+    const quantumVioletMat = new THREE.MeshStandardMaterial({
+      color: '#a78bfa',
+      emissive: '#7c3aed',
+      emissiveIntensity: 1.35,
+      roughness: 0.35,
+    });
+    this.disposableMats.push(quantumCyanMat, quantumVioletMat);
+
+    // Build 18km corridor in 6 clean 3km sections (no giant single-slab distortion)
+    for (let seg = 0; seg < 6; seg++) {
+      const segZ = -7500 + seg * 3000;
+      const baseDeck = new THREE.Mesh(new THREE.BoxGeometry(126, 1.4, 3020), concreteMat);
+      baseDeck.position.set(-2380, -0.7, segZ);
+      baseDeck.receiveShadow = true;
+      this.worldGroup.add(baseDeck);
+
+      const speedSlab = new THREE.Mesh(new THREE.BoxGeometry(58, 0.22, 3010), matteAsphaltMat);
+      speedSlab.position.set(-2380, -0.05, segZ);
+      speedSlab.receiveShadow = true;
+      this.worldGroup.add(speedSlab);
+
+      const qCenter = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 3000), quantumCyanMat);
+      qCenter.rotation.x = -Math.PI / 2;
+      qCenter.position.set(-2380, 0.08, segZ);
+      this.worldGroup.add(qCenter);
+
+      for (const railSide of [-27.5, 27.5]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.9, 3000), quantumCyanMat);
+        rail.position.set(-2380 + railSide, 0.45, segZ);
+        this.worldGroup.add(rail);
+      }
+    }
+
+    // Turnaround circular pads at North (-8940) & South (+8940) ends + 2 wide connectors from Mach 1000 Salt Flats
+    for (const endZ of [-8940, 8940]) {
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(128, 134, 1.4, 32), concreteMat);
+      pad.position.set(-2380, -0.7, endZ);
+      pad.receiveShadow = true;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(86, 92, 36), quantumVioletMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(-2380, 0.08, endZ);
+      this.worldGroup.add(pad, ring);
+    }
+
+    // Two wide 44m asphalt connector bridges linking Salt Flats (-1720) <-> 10,000 KM/H Speedway (-2380)
+    addHighwaySlab(-2050, 0, 740, 44, 0.04);
+    addHighwaySlab(-2050, 1160, 740, 44, 0.04);
+
+    // 11 Illuminated Hypersonic Speed-Gate Arches every 1,500m along the 18 km track
+    for (let gz = -7500; gz <= 7500; gz += 1500) {
+      const arch = new THREE.Group();
+      arch.position.set(-2380, 0, gz);
+      const pL = new THREE.Mesh(this.createRoundedBoxGeometry(2.6, 17, 2.6, 0.45, 0.1), darkSteelMat);
+      pL.position.set(-29.5, 8.5, 0);
+      const pR = pL.clone();
+      pR.position.x = 29.5;
+      const top = new THREE.Mesh(this.createRoundedBoxGeometry(62, 3.2, 2.4, 0.55, 0.12), darkSteelMat);
+      top.position.set(0, 17.5, 0);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(56, 0.75, 2.6), gz === 0 ? quantumVioletMat : quantumCyanMat);
+      strip.position.set(0, 15.8, 0);
+      const bannerGeo = new THREE.PlaneGeometry(26, 6.2);
+      this.disposableGeos.push(bannerGeo);
+      const banner = new THREE.Mesh(bannerGeo, photoMats.mach);
+      banner.position.set(0, 19.6, 1.3);
+      const bannerBack = banner.clone();
+      bannerBack.rotation.y = Math.PI;
+      bannerBack.position.z = -1.3;
+      arch.add(pL, pR, top, strip, banner, bannerBack);
+      this.worldGroup.add(arch);
+    }
+
+    this.markers.push({
+      id: 'm_mach_10000',
+      name: 'Quantum 10,000 KM/H Speedway',
+      district: 'mach_hypersonic',
+      x: -2380,
+      y: 0,
+      z: -8400,
+      kind: 'landmark',
+      color: '#06b6d4',
+    });
+
+    // =========================================================================
+    // 2. APEX PRO DRIFT ARENA & GIANT SKIDPAD (x = 560..1120, z = -1020..-440)
+    // =========================================================================
+    const arenaDeck = new THREE.Mesh(this.createRoundedBoxGeometry(560, 3.6, 580, 18, 0.5, 28), concreteMat);
+    arenaDeck.position.set(840, -1.8, -730);
+    arenaDeck.receiveShadow = true;
+    this.worldGroup.add(arenaDeck);
+
+    // Wide matte drift asphalt surface (500m x 520m)
+    const driftPad = new THREE.Mesh(this.createRoundedBoxGeometry(500, 0.3, 520, 14, 0.08, 22), matteAsphaltMat);
+    driftPad.position.set(840, -0.1, -730);
+    driftPad.receiveShadow = true;
+    this.worldGroup.add(driftPad);
+
+    // Giant painted concentric Drift Donut Rings + figure-8 drift lines
+    for (const [rx, rz, rIn, rOut] of [
+      [840, -730, 58, 60.5],
+      [840, -730, 128, 130.5],
+      [735, -625, 36, 38],
+      [945, -835, 36, 38],
+    ] as [number, number, number, number][]) {
+      const ringGeo = new THREE.RingGeometry(rIn, rOut, 56);
+      this.disposableGeos.push(ringGeo);
+      const ring = new THREE.Mesh(ringGeo, laneStripeMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(rx, 0.08, rz);
+      this.worldGroup.add(ring);
+    }
+
+    // Center Drift Monument Island with rounded red/white apex clipping curbs (solid & clean)
+    const centerIsland = new THREE.Mesh(new THREE.CylinderGeometry(16, 18, 1.1, 28), concreteMat);
+    centerIsland.position.set(840, 0.55, -730);
+    centerIsland.castShadow = true;
+    centerIsland.receiveShadow = true;
+    this.worldGroup.add(centerIsland);
+    this.colliders.push({
+      id: 'drift_arena_center_hub',
+      minX: 823,
+      maxX: 857,
+      minY: 0,
+      maxY: 4,
+      minZ: -747,
+      maxZ: -713,
+    });
+
+    // Rounded Apex Clipping Curbs around the Drift Arena perimeter (no sharp blocks!)
+    for (let i = 0; i < 16; i++) {
+      const angle = (i / 16) * Math.PI * 2;
+      const cx = 840 + Math.cos(angle) * 208;
+      const cz = -730 + Math.sin(angle) * 208;
+      const curb = new THREE.Mesh(
+        this.createRoundedBoxGeometry(22, 1.25, 2.2, 0.55, 0.14),
+        i % 2 === 0 ? curbRedMat : curbWhiteMat
+      );
+      curb.position.set(cx, 0.62, cz);
+      curb.rotation.y = -angle + Math.PI / 2;
+      curb.castShadow = true;
+      curb.receiveShadow = true;
+      this.worldGroup.add(curb);
+    }
+
+    // Two rounded stunt jump ramps inside Drift Arena
+    const driftRamp = {
+      id: 'ramp_drift_arena',
+      name: 'Apex Drift Arena Sky Jump',
+      x: 910,
+      z: -620,
+      yaw: -Math.PI / 4,
+      width: 11,
+      length: 18,
+      height: 3.8,
+    };
+    this.stuntRamps.push(driftRamp);
+    const driftRampMesh = new THREE.Mesh(
+      this.createRoundedBoxGeometry(driftRamp.width, 0.75, driftRamp.length, 0.35, 0.08),
+      curbRedMat
+    );
+    driftRampMesh.position.set(driftRamp.x, driftRamp.height * 0.42, driftRamp.z);
+    driftRampMesh.rotation.y = driftRamp.yaw;
+    driftRampMesh.rotation.x = -Math.atan2(driftRamp.height, driftRamp.length);
+    driftRampMesh.castShadow = true;
+    driftRampMesh.receiveShadow = true;
+    this.worldGroup.add(driftRampMesh);
+
+    // =========================================================================
+    // 3. GRAND RING AUTOBAHN — 9 KM 4-LANE 1000 KM/H MEGA-LOOP & BRIDGES
+    // =========================================================================
+    // North Autobahn Straight (z = -1260, x = -1160..840)
+    addHighwaySlab(-160, -1260, 2040, 32, 0.04);
+    // South Autobahn Straight (z = 1160, x = -1160..840)
+    addHighwaySlab(-160, 1160, 2040, 32, 0.04);
+    // East Coastal Ocean Viaduct (x = 840, z = -1260..1160)
+    addHighwaySlab(840, -50, 32, 2460, 0.04);
+    // Cross-map Express Connectors linking Downtown / North Canyon to Mach Flats & Drift Arena
+    addHighwaySlab(-690, -720, 960, 26, 0.04); // West connector (North Canyon -> Mach Runway)
+    addHighwaySlab(-690, 560, 960, 26, 0.04);  // South-West connector (Airport/Base -> Mach Runway)
+    addHighwaySlab(360, -720, 440, 28, 0.04);  // East Coastal Viaduct Bridge (North Canyon -> Drift Arena)
+    addHighwaySlab(0, -960, 28, 620, 0.04);    // North Expressway Extension straight to North Autobahn
+    addHighwaySlab(0, 790, 28, 760, 0.04);     // South Expressway Extension straight to South Autobahn
+
+    // Massive rounded corner aprons so cars drift smoothly around the 9km Autobahn loop
+    for (const [cx, cz] of [
+      [-1160, -1260],
+      [840, -1260],
+      [840, 1160],
+      [-1160, 1160],
+    ] as [number, number][]) {
+      const cornerPad = new THREE.Mesh(new THREE.CylinderGeometry(48, 50, 0.52, 24), matteAsphaltMat);
+      cornerPad.position.set(cx, -0.22, cz);
+      cornerPad.receiveShadow = true;
+      this.worldGroup.add(cornerPad);
+    }
+
+    // Ocean viaduct support piers along the East Coastal Viaduct (x = 840) and Drift Arena bridge
+    const pierGeo = new THREE.CylinderGeometry(1.5, 2.0, 6.2, 10);
+    this.disposableGeos.push(pierGeo);
+    for (let pz = -1220; pz <= 1120; pz += 90) {
+      if (pz >= -1020 && pz <= -440) continue; // Under Drift Arena island
+      const pL = new THREE.Mesh(pierGeo, pierMat);
+      pL.position.set(828, -3.2, pz);
+      const pR = new THREE.Mesh(pierGeo, pierMat);
+      pR.position.set(852, -3.2, pz);
+      this.worldGroup.add(pL, pR);
+    }
+
+    // =========================================================================
+    // 4. REAL PHOTOREALISTIC MATTE ROUNDED BILLBOARDS & GALLERY WALLS
+    // =========================================================================
+    // Right near starter Oceanfront Bistro & Marina + Downtown + Drift Arena + Autobahn!
+    addPhotoBillboard(94, 4, -Math.PI * 0.25, 13, 7.3, 5.2, photoMats.mach);
+    addPhotoBillboard(44, -22, Math.PI * 0.18, 12, 6.8, 5.0, photoMats.drift);
+    addPhotoBillboard(134, -10, -Math.PI * 0.5, 14, 7.8, 5.6, photoMats.solana);
+    addPhotoBillboard(92, 54, -Math.PI * 0.35, 10.5, 7.8, 4.4, photoMats.cafe);
+
+    // Downtown & Expressway Showcase Billboards
+    addPhotoBillboard(-56, -8, Math.PI * 0.22, 14, 7.8, 6.2, photoMats.solana);
+    addPhotoBillboard(16, -98, 0, 14, 7.8, 5.8, photoMats.mach);
+    addPhotoBillboard(-16, 142, Math.PI, 14, 7.8, 5.8, photoMats.drift);
+    addPhotoBillboard(20, -455, -Math.PI * 0.15, 16, 9, 6.5, photoMats.mach);
+
+    // Drift Arena Giant Photo Gallery Billboards
+    addPhotoBillboard(840, -525, Math.PI, 20, 11.2, 7.0, photoMats.drift);
+    addPhotoBillboard(635, -730, Math.PI * 0.5, 18, 10.2, 6.8, photoMats.mach);
+    addPhotoBillboard(1045, -730, -Math.PI * 0.5, 16, 12, 6.4, photoMats.cafe);
+    addPhotoBillboard(840, -935, 0, 20, 11.2, 7.0, photoMats.solana);
+
+    // Mach 1000 Runway Start & Finish Giant Billboards
+    addPhotoBillboard(-1115, 1040, -Math.PI * 0.35, 18, 10, 6.5, photoMats.mach);
+    addPhotoBillboard(-1205, 1040, Math.PI * 0.35, 18, 10, 6.5, photoMats.drift);
+    addPhotoBillboard(-1115, -1040, -Math.PI * 0.65, 18, 10, 6.5, photoMats.solana);
+
+    // Grand Ring Autobahn Scenic Billboards
+    addPhotoBillboard(808, 320, -Math.PI * 0.5, 18, 10, 6.5, photoMats.solana);
+    addPhotoBillboard(-480, -1225, 0, 18, 10, 6.5, photoMats.mach);
+    addPhotoBillboard(-480, 1125, Math.PI, 18, 10, 6.5, photoMats.drift);
+
+    // Add map markers for the huge new landmarks
+    this.markers.push(
+      {
+        id: 'm_mach_flats',
+        name: 'Mach 1000 Speed Runway',
+        district: 'mach_flats',
+        x: -1160,
+        y: 0,
+        z: 1050,
+        kind: 'airport',
+        color: '#ef4444',
+      },
+      {
+        id: 'm_drift_arena',
+        name: 'Apex Pro Drift Arena',
+        district: 'drift_arena',
+        x: 840,
+        y: 0,
+        z: -560,
+        kind: 'parking',
+        color: '#f59e0b',
+      },
+      {
+        id: 'm_autobahn_north',
+        name: 'Grand Ring Autobahn North',
+        district: 'outer_autobahn',
+        x: 0,
+        y: 0,
+        z: -1260,
+        kind: 'parking',
+        color: '#38bdf8',
+      }
+    );
+  }
+
+  /**
+   * Builds 220+ NEW non-blocky sculpted skyscrapers, domed halls, curved glass towers,
+   * Harborview waterfront island, Midtown Spire Skyline, Westgate Business Park,
+   * Kong Jungle Sanctuary & extended 3.6km Mach 1000 Salt Flats using chunked InstancedMesh batches!
+   */
+  private buildInstancedMetropolis() {
+    const dummy = new THREE.Object3D();
+    const colorTmp = new THREE.Color();
+
+    // Shared crisp matte architectural materials (zero glare, max FPS!)
+    const glassTowerMat = this.getSharedBuildingMaterial('downtown', '#dce4ee');
+    const decoStoneMat = this.getSharedBuildingMaterial('artDeco', '#ece5d8');
+    const civicMat = this.getSharedBuildingMaterial('civic', '#d6dde4');
+    const trimDarkMat = this.getSharedTrimMaterial('#272b33');
+    const domeAccentMat = this.getSharedTrimMaterial('#cbd5e1');
+    const plazaMat = new THREE.MeshStandardMaterial({ color: '#3f3f46', roughness: 0.94, metalness: 0.02 });
+    const asphaltMat = new THREE.MeshStandardMaterial({ color: '#27272a', roughness: 0.96, metalness: 0.01 });
+    const jungleGroundMat = new THREE.MeshStandardMaterial({ color: '#2d4c2b', roughness: 0.95, metalness: 0.0 });
+    const jungleRockMat = new THREE.MeshStandardMaterial({ color: '#57534e', roughness: 0.94, metalness: 0.02 });
+    const saltFlatMat = new THREE.MeshStandardMaterial({ color: '#d6d3cb', roughness: 0.94, metalness: 0.0 });
+    this.disposableMats.push(plazaMat, asphaltMat, jungleGroundMat, jungleRockMat, saltFlatMat);
+
+    // 6 Sculpted Non-Blocky Unit Architectural Geometries (shared across all instanced chunks!)
+    const cylTowerGeo = new THREE.CylinderGeometry(0.47, 0.5, 1, 18); // Smooth cylindrical glass tower
+    const octTowerGeo = new THREE.CylinderGeometry(0.41, 0.53, 1, 8); // Tapered Art-Deco octagonal skyscraper
+    const roundedTowerGeo = this.createRoundedBoxGeometry(1, 1, 1, 0.24, 0.04, 1); // Generous curved-corner tower
+    const plinthGeo = new THREE.CylinderGeometry(0.55, 0.58, 1, 14); // Grounded circular lobby plinth
+    const spireGeo = new THREE.CylinderGeometry(0.03, 0.22, 1, 8); // Sleek crown spire
+    const domeGeo = new THREE.SphereGeometry(0.46, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55); // Non-blocky domed roof
+    this.disposableGeos.push(cylTowerGeo, octTowerGeo, roundedTowerGeo, plinthGeo, spireGeo, domeGeo);
+
+    interface InstTowerSpec {
+      id: string;
+      x: number;
+      z: number;
+      w: number;
+      h: number;
+      d: number;
+      shape: 'cyl' | 'oct' | 'rounded';
+      topper: 'spire' | 'dome' | 'crown';
+      colorHex: string;
+    }
+
+    const buildChunkedInstancedTowers = (
+      chunkId: string,
+      specs: InstTowerSpec[],
+      maxDrawDist = 1150
+    ) => {
+      if (specs.length === 0) return;
+      const chunkGroup = new THREE.Group();
+      chunkGroup.name = chunkId;
+
+      const cylSpecs = specs.filter((s) => s.shape === 'cyl');
+      const octSpecs = specs.filter((s) => s.shape === 'oct');
+      const rndSpecs = specs.filter((s) => s.shape === 'rounded');
+      const spireSpecs = specs.filter((s) => s.topper === 'spire');
+      const domeSpecs = specs.filter((s) => s.topper === 'dome');
+      const crownSpecs = specs.filter((s) => s.topper === 'crown');
+
+      const fillBatch = (
+        geo: THREE.BufferGeometry,
+        mat: THREE.Material,
+        list: InstTowerSpec[],
+        mode: 'body' | 'plinth' | 'ledge' | 'spire' | 'dome' | 'crown'
+      ) => {
+        if (list.length === 0) return;
+        const inst = new THREE.InstancedMesh(geo, mat, list.length);
+        inst.receiveShadow = mode === 'body' || mode === 'plinth';
+        inst.castShadow = false; // Zero shadow-pass bloat for ultra-smooth 60 FPS!
+        for (let i = 0; i < list.length; i++) {
+          const s = list[i];
+          dummy.rotation.set(0, mode === 'body' && s.shape === 'oct' ? Math.PI / 8 : 0, 0);
+          if (mode === 'body') {
+            dummy.position.set(s.x, s.h * 0.5, s.z);
+            dummy.scale.set(s.w, s.h, s.d);
+          } else if (mode === 'plinth') {
+            dummy.position.set(s.x, 1.9, s.z);
+            dummy.scale.set(s.w * 1.07, 3.8, s.d * 1.07);
+          } else if (mode === 'ledge') {
+            // Protruding mid-tower architectural terrace collar for crisp 3D depth across the whole skyline!
+            dummy.position.set(s.x, s.h * 0.62, s.z);
+            dummy.scale.set(s.w * 1.08, 1.4, s.d * 1.08);
+          } else if (mode === 'spire') {
+            const spireH = Math.min(26, 8 + s.h * 0.18);
+            dummy.position.set(s.x, s.h + spireH * 0.5, s.z);
+            dummy.scale.set(Math.min(s.w, s.d) * 0.42, spireH, Math.min(s.w, s.d) * 0.42);
+          } else if (mode === 'dome') {
+            const dr = Math.min(s.w, s.d) * 0.84;
+            dummy.position.set(s.x, s.h - 0.4, s.z);
+            dummy.scale.set(dr, dr * 0.72, dr);
+          } else {
+            const ch = Math.max(4, s.h * 0.12);
+            dummy.position.set(s.x, s.h + ch * 0.5, s.z);
+            dummy.scale.set(s.w * 0.68, ch, s.d * 0.68);
+          }
+          dummy.updateMatrix();
+          inst.setMatrixAt(i, dummy.matrix);
+          if (mode === 'body') {
+            colorTmp.set(s.colorHex);
+            inst.setColorAt(i, colorTmp);
+          }
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+        inst.computeBoundingSphere();
+        chunkGroup.add(inst);
+      };
+
+      fillBatch(cylTowerGeo, glassTowerMat, cylSpecs, 'body');
+      fillBatch(octTowerGeo, decoStoneMat, octSpecs, 'body');
+      fillBatch(roundedTowerGeo, civicMat, rndSpecs, 'body');
+      fillBatch(plinthGeo, trimDarkMat, specs, 'plinth');
+      fillBatch(plinthGeo, domeAccentMat, specs, 'ledge');
+      fillBatch(spireGeo, domeAccentMat, spireSpecs, 'spire');
+      fillBatch(domeGeo, domeAccentMat, domeSpecs, 'dome');
+      fillBatch(cylTowerGeo, trimDarkMat, crownSpecs, 'crown');
+
+      // Register every instanced skyscraper in colliders + buildings for Spider-Man web-swinging, wall-climbing & Kong rooftop leaps!
+      for (let i = 0; i < specs.length; i++) {
+        const s = specs[i];
+        const collider: AABBCollider = {
+          id: s.id,
+          minX: s.x - s.w * 0.48,
+          maxX: s.x + s.w * 0.48,
+          minY: 0,
+          maxY: s.h + 2,
+          minZ: s.z - s.d * 0.48,
+          maxZ: s.z + s.d * 0.48,
+          isBuilding: true,
+        };
+        this.colliders.push(collider);
+        this.buildings.push({
+          id: s.id,
+          x: s.x,
+          z: s.z,
+          w: s.w * 0.96,
+          h: s.h,
+          d: s.d * 0.96,
+          group: chunkGroup,
+          collider,
+          health: 9999,
+          maxHealth: 9999,
+          destroyed: false,
+          collapseProgress: 0,
+          tiltX: 0,
+          tiltZ: 0,
+          shakeTimer: 0,
+        });
+      }
+
+      this.worldGroup.add(chunkGroup);
+      const box = new THREE.Box3().setFromObject(chunkGroup);
+      const sphere = new THREE.Sphere();
+      box.getBoundingSphere(sphere);
+      sphere.radius += 25;
+      this.spatialChunks.push({
+        id: chunkId,
+        group: chunkGroup,
+        sphere,
+        maxDistSq: maxDrawDist * maxDrawDist,
+      });
+    };
+
+    const palettes = [
+      '#cbd5e1', '#e2e8f0', '#d6d3d1', '#c7d2fe', '#e7e5e4', '#bae6fd', '#fde68a', '#d1d5db',
+    ];
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    // =========================================================================
+    // 1. MIDTOWN SPIRE SKYLINE (z: -1080..-420, x: -460..460) — 84 Soaring Skyscrapers!
+    // =========================================================================
+    const midtownGround = new THREE.Mesh(new THREE.PlaneGeometry(1040, 740), plazaMat);
+    midtownGround.rotation.x = -Math.PI / 2;
+    midtownGround.position.set(0, -0.05, -750);
+    midtownGround.receiveShadow = true;
+    this.worldGroup.add(midtownGround);
+
+    const midtownW: InstTowerSpec[] = [];
+    const midtownE: InstTowerSpec[] = [];
+    let midIdx = 0;
+    for (let gx = -420; gx <= 420; gx += 76) {
+      if (Math.abs(gx) < 34) continue; // Keep North Expressway swinging canyon open!
+      for (let gz = -1040; gz <= -440; gz += 76) {
+        if (Math.abs(gz + 720) < 34) continue; // Keep East-West connector highway clear!
+        if (Math.hypot(gx - 220, gz + 480) < 120) continue; // Keep Burj Khalifa Plaza wide open!
+        if (Math.hypot(gx - 395, gz + 490) < 95) continue;  // Keep Avengers Tower Stark Plaza wide open!
+        if (Math.hypot(gx + 140, gz + 345) < 95) continue; // Keep Eiffel Tower Park clear!
+        const w = 22 + rand() * 14;
+        const d = 22 + rand() * 14;
+        const distCenter = Math.hypot(gx, gz + 740);
+        const h = Math.max(36, 132 - distCenter * 0.14 + rand() * 34);
+        const shape = midIdx % 3 === 0 ? 'cyl' : midIdx % 3 === 1 ? 'oct' : 'rounded';
+        const topper = h > 85 ? 'spire' : midIdx % 4 === 0 ? 'dome' : 'crown';
+        const spec: InstTowerSpec = {
+          id: `midtown_spire_${midIdx++}`,
+          x: gx + (rand() - 0.5) * 8,
+          z: gz + (rand() - 0.5) * 8,
+          w,
+          h,
+          d,
+          shape,
+          topper,
+          colorHex: palettes[midIdx % palettes.length],
+        };
+        if (gx < 0) midtownW.push(spec);
+        else midtownE.push(spec);
+      }
+    }
+    buildChunkedInstancedTowers('chunk_midtown_west', midtownW, 1250);
+    buildChunkedInstancedTowers('chunk_midtown_east', midtownE, 1250);
+
+    // =========================================================================
+    // 2. HARBORVIEW GLASS TOWERS (x: 380..1080, z: 260..980) — 56 Coastal High-Rises!
+    // =========================================================================
+    const harborDeck = new THREE.Mesh(this.createRoundedBoxGeometry(740, 3.6, 760, 36, 0.5, 40), plazaMat);
+    harborDeck.position.set(730, -1.8, 620);
+    harborDeck.receiveShadow = true;
+    this.worldGroup.add(harborDeck);
+
+    // Grand Harborview Connecting Bridge from Port/Airport (x: 160..390, z: 420)
+    const harborBridge = new THREE.Mesh(this.createRoundedBoxGeometry(260, 0.8, 28, 1.5, 0.1, 20), asphaltMat);
+    harborBridge.position.set(275, -0.35, 420);
+    this.worldGroup.add(harborBridge);
+
+    const harborSpecs: InstTowerSpec[] = [];
+    let harbIdx = 0;
+    for (let gx = 430; gx <= 1020; gx += 82) {
+      if (Math.abs(gx - 840) < 38) continue; // Keep East Coastal Autobahn clear!
+      for (let gz = 310; gz <= 920; gz += 82) {
+        const w = 20 + rand() * 14;
+        const d = 20 + rand() * 14;
+        const h = 32 + rand() * 72;
+        harborSpecs.push({
+          id: `harbor_tower_${harbIdx++}`,
+          x: gx + (rand() - 0.5) * 8,
+          z: gz + (rand() - 0.5) * 8,
+          w,
+          h,
+          d,
+          shape: harbIdx % 2 === 0 ? 'cyl' : 'rounded',
+          topper: harbIdx % 3 === 0 ? 'dome' : harbIdx % 3 === 1 ? 'spire' : 'crown',
+          colorHex: palettes[(harbIdx + 3) % palettes.length],
+        });
+      }
+    }
+    buildChunkedInstancedTowers('chunk_harborview', harborSpecs, 1250);
+
+    // =========================================================================
+    // 3. WESTGATE BUSINESS PARK & SKYLINE (x: -1080..-580, z: -800..720) — 64 Sculpted Towers!
+    // =========================================================================
+    const westGround = new THREE.Mesh(new THREE.PlaneGeometry(580, 1600), plazaMat);
+    westGround.rotation.x = -Math.PI / 2;
+    westGround.position.set(-830, -0.05, -40);
+    westGround.receiveShadow = true;
+    this.worldGroup.add(westGround);
+
+    const westN: InstTowerSpec[] = [];
+    const westS: InstTowerSpec[] = [];
+    let westIdx = 0;
+    for (let gx = -1040; gx <= -620; gx += 84) {
+      for (let gz = -760; gz <= 680; gz += 92) {
+        if (Math.abs(gz + 720) < 36 || Math.abs(gz - 560) < 36) continue; // Keep expressways clear!
+        const w = 22 + rand() * 12;
+        const d = 22 + rand() * 12;
+        const h = 26 + rand() * 64;
+        const spec: InstTowerSpec = {
+          id: `westgate_tower_${westIdx++}`,
+          x: gx + (rand() - 0.5) * 8,
+          z: gz + (rand() - 0.5) * 8,
+          w,
+          h,
+          d,
+          shape: westIdx % 3 === 0 ? 'oct' : westIdx % 3 === 1 ? 'cyl' : 'rounded',
+          topper: westIdx % 3 === 0 ? 'dome' : 'crown',
+          colorHex: palettes[(westIdx + 5) % palettes.length],
+        };
+        if (gz < 0) westN.push(spec);
+        else westS.push(spec);
+      }
+    }
+    buildChunkedInstancedTowers('chunk_westgate_north', westN, 1150);
+    buildChunkedInstancedTowers('chunk_westgate_south', westS, 1150);
+
+    // =========================================================================
+    // 4. KONG JUNGLE SANCTUARY & EXTENDED 3.6KM MACH 1000 SALT FLATS
+    // =========================================================================
+    const sanctuaryChunk = new THREE.Group();
+    sanctuaryChunk.name = 'chunk_kong_sanctuary';
+
+    // Extended outer landmass + 3.6 km flat Mach 1000 Salt Flats (x: -2060..-1360, z: -1750..1750)
+    const machSaltPlane = new THREE.Mesh(new THREE.PlaneGeometry(760, 3600), saltFlatMat);
+    machSaltPlane.rotation.x = -Math.PI / 2;
+    machSaltPlane.position.set(-1720, -0.06, 0);
+    this.worldGroup.add(machSaltPlane);
+
+    const machStrip = new THREE.Mesh(new THREE.PlaneGeometry(44, 3400), asphaltMat);
+    machStrip.rotation.x = -Math.PI / 2;
+    machStrip.position.set(-1720, 0.02, 0);
+    this.worldGroup.add(machStrip);
+
+    // Connector road to Extended 3.6km Mach Runway
+    const machLink = new THREE.Mesh(new THREE.PlaneGeometry(660, 32), asphaltMat);
+    machLink.rotation.x = -Math.PI / 2;
+    machLink.position.set(-1440, 0.03, 560);
+    this.worldGroup.add(machLink);
+
+    // Kong Jungle Sanctuary plateau & sculpted cliff outcrops (instanced!)
+    const jungleFloor = new THREE.Mesh(new THREE.CircleGeometry(360, 28), jungleGroundMat);
+    jungleFloor.rotation.x = -Math.PI / 2;
+    jungleFloor.position.set(-1450, 0.03, -1280);
+    sanctuaryChunk.add(jungleFloor);
+
+    const mesaGeo = new THREE.CylinderGeometry(16, 28, 22, 10);
+    const trunkGeo = new THREE.CylinderGeometry(0.45, 0.72, 12, 7);
+    const canopyGeo = new THREE.DodecahedronGeometry(4.4, 1);
+    const trunkMat = new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.94, metalness: 0.0 });
+    const leafMat = new THREE.MeshStandardMaterial({ color: '#166534', roughness: 0.88, metalness: 0.0 });
+    this.disposableGeos.push(mesaGeo, trunkGeo, canopyGeo);
+    this.disposableMats.push(trunkMat, leafMat);
+
+    const mesaInst = new THREE.InstancedMesh(mesaGeo, jungleRockMat, 14);
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2;
+      const rad = 220 + (i % 3) * 48;
+      dummy.position.set(-1450 + Math.cos(ang) * rad, 9 + (i % 4) * 4, -1280 + Math.sin(ang) * rad);
+      dummy.rotation.set(0, ang, 0);
+      dummy.scale.set(1 + (i % 3) * 0.4, 0.9 + (i % 4) * 0.35, 1 + (i % 2) * 0.35);
+      dummy.updateMatrix();
+      mesaInst.setMatrixAt(i, dummy.matrix);
+    }
+    mesaInst.instanceMatrix.needsUpdate = true;
+    mesaInst.computeBoundingSphere();
+    sanctuaryChunk.add(mesaInst);
+
+    const jungleTreeCount = 90;
+    const jTrunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, jungleTreeCount);
+    const jCanopyInst = new THREE.InstancedMesh(canopyGeo, leafMat, jungleTreeCount);
+    for (let i = 0; i < jungleTreeCount; i++) {
+      const ang = rand() * Math.PI * 2;
+      const rad = 40 + rand() * 240;
+      const tx = -1450 + Math.cos(ang) * rad;
+      const tz = -1280 + Math.sin(ang) * rad;
+      const sc = 0.85 + rand() * 0.75;
+      dummy.position.set(tx, 6 * sc, tz);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(sc, sc, sc);
+      dummy.updateMatrix();
+      jTrunkInst.setMatrixAt(i, dummy.matrix);
+      dummy.position.set(tx, 12.2 * sc, tz);
+      dummy.scale.set(sc * 1.15, sc * 0.82, sc * 1.15);
+      dummy.updateMatrix();
+      jCanopyInst.setMatrixAt(i, dummy.matrix);
+    }
+    jTrunkInst.instanceMatrix.needsUpdate = true;
+    jCanopyInst.instanceMatrix.needsUpdate = true;
+    jTrunkInst.computeBoundingSphere();
+    jCanopyInst.computeBoundingSphere();
+    sanctuaryChunk.add(jTrunkInst, jCanopyInst);
+    this.worldGroup.add(sanctuaryChunk);
+
+    this.spatialChunks.push({
+      id: 'chunk_kong_sanctuary',
+      group: sanctuaryChunk,
+      sphere: new THREE.Sphere(new THREE.Vector3(-1450, 14, -1280), 420),
+      maxDistSq: 1350 * 1350,
+    });
+
+    // Add map markers for the 4 huge new boroughs
+    this.markers.push(
+      { id: 'm_midtown_spires', name: 'Midtown Spire Skyline', district: 'midtown_spires', x: 0, y: 0, z: -640, kind: 'apartment', color: '#38bdf8' },
+      { id: 'm_harborview', name: 'Harborview Glass Towers', district: 'harborview_towers', x: 660, y: 0, z: 580, kind: 'apartment', color: '#14b8a6' },
+      { id: 'm_westgate', name: 'Westgate Business Park', district: 'westgate_skyline', x: -820, y: 0, z: -120, kind: 'apartment', color: '#818cf8' },
+      { id: 'm_kong_sanctuary', name: 'Kong Jungle Sanctuary', district: 'kong_sanctuary', x: -1450, y: 0, z: -1280, kind: 'beach', color: '#22c55e' },
+      { id: 'm_mach_3600', name: 'Mach 1000 Outer Salt Runway', district: 'mach_flats', x: -1720, y: 0, z: 1400, kind: 'airport', color: '#ef4444' }
+    );
+  }
+
+  /**
+   * Builds spatial culling bounds for core city building chunks, builds O(1) spatial hash grids
+   * for all 300+ colliders & buildings, and freezes static mesh matrices for locked 60FPS!
+   */
+  private finalizeStaticOptimization() {
+    // 1. Register core city building chunks into spatialChunks for aggressive frustum culling
+    for (const [id, group] of this.buildingSpatialChunkGroups.entries()) {
+      const box = new THREE.Box3().setFromObject(group);
+      if (box.isEmpty()) continue;
+      const sphere = new THREE.Sphere();
+      box.getBoundingSphere(sphere);
+      sphere.radius += 18;
+      this.spatialChunks.push({
+        id,
+        group,
+        sphere,
+        maxDistSq: 920 * 920,
+      });
+    }
+
+    // 2. Freeze static matrices inside spatialChunks (zero per-frame matrix multiplication overhead!)
+    for (const chunk of this.spatialChunks) {
+      chunk.group.traverse((obj) => {
+        obj.updateMatrix();
+        obj.matrixAutoUpdate = false;
+      });
+      chunk.group.updateMatrixWorld(true);
+    }
+
+    // 3. Populate O(1) Spatial Hash Grids for Colliders & Buildings
+    this.colliderGrid.clear();
+    for (let i = 0; i < this.colliders.length; i++) {
+      const c = this.colliders[i];
+      const gx0 = Math.floor(c.minX / this.GRID_CELL);
+      const gx1 = Math.floor(c.maxX / this.GRID_CELL);
+      const gz0 = Math.floor(c.minZ / this.GRID_CELL);
+      const gz1 = Math.floor(c.maxZ / this.GRID_CELL);
+      for (let gx = gx0; gx <= gx1; gx++) {
+        for (let gz = gz0; gz <= gz1; gz++) {
+          const key = (gx + 512) * 2048 + (gz + 512);
+          let arr = this.colliderGrid.get(key);
+          if (!arr) {
+            arr = [];
+            this.colliderGrid.set(key, arr);
+          }
+          arr.push(c);
+        }
+      }
+    }
+
+    this.buildingGrid.clear();
+    for (let i = 0; i < this.buildings.length; i++) {
+      const b = this.buildings[i];
+      const gx0 = Math.floor((b.x - b.w * 0.5) / this.GRID_CELL);
+      const gx1 = Math.floor((b.x + b.w * 0.5) / this.GRID_CELL);
+      const gz0 = Math.floor((b.z - b.d * 0.5) / this.GRID_CELL);
+      const gz1 = Math.floor((b.z + b.d * 0.5) / this.GRID_CELL);
+      for (let gx = gx0; gx <= gx1; gx++) {
+        for (let gz = gz0; gz <= gz1; gz++) {
+          const key = (gx + 512) * 2048 + (gz + 512);
+          let arr = this.buildingGrid.get(key);
+          if (!arr) {
+            arr = [];
+            this.buildingGrid.set(key, arr);
+          }
+          arr.push(b);
+        }
+      }
+    }
+  }
+
+  /**
+   * Aggressive per-frame frustum + distance culling for all city & instanced metropolis chunks!
+   */
+  public cullWorld(frustum: THREE.Frustum, camPos: THREE.Vector3, distScale = 1.0) {
+    let vis = 0;
+    let culled = 0;
+    const scaleSq = distScale * distScale;
+    for (let i = 0; i < this.spatialChunks.length; i++) {
+      const ch = this.spatialChunks[i];
+      const dx = ch.sphere.center.x - camPos.x;
+      const dz = ch.sphere.center.z - camPos.z;
+      const distSq = dx * dx + dz * dz;
+      const show = distSq <= ch.maxDistSq * scaleSq && frustum.intersectsSphere(ch.sphere);
+      ch.group.visible = show;
+      if (show) vis++;
+      else culled++;
+    }
+    this.visibleChunkCount = vis;
+    this.culledChunkCount = culled;
+  }
+
   public getWaterSurfaceHeightAt(x: number, z: number): number {
     const t = this.waterUniforms.uTime.value;
     const lx = x - 360;
@@ -2706,6 +4231,7 @@ export class WorldManager {
     for (const r of this.stuntRamps) {
       const dx = x - r.x;
       const dz = z - r.z;
+      if (Math.abs(dx) > 22 || Math.abs(dz) > 22) continue;
       const cos = Math.cos(-r.yaw);
       const sin = Math.sin(-r.yaw);
       const lx = dx * cos - dz * sin;
@@ -2729,6 +4255,18 @@ export class WorldManager {
       return 1.8 - ((x - 304) / 14) * 0.4;
     }
 
+    // ARK Fjordur Archipelago, Snow Peaks, Volcanic Caverns & Norse Bridges
+    const fjordurY = FjordurRegion.getGroundHeight(x, z);
+    if (fjordurY !== null) return fjordurY;
+
+    // India — Kerala Peninsula & Kochi-Solana Cable-Stayed Sea Bridge
+    const keralaY = KeralaRegion.getGroundHeight(x, z);
+    if (keralaY !== null) return keralaY;
+
+    // State of Leonida Regions (Mount Kalaga, Grassrivers Swamp, Leonida Keys & Bridges)
+    const leonidaY = LeonidaWorldExpansion.getGroundHeight(x, z);
+    if (leonidaY !== null) return leonidaY;
+
     // Emerald Cay Offshore Island plateau & sandy shoreline
     if (x >= 292 && x <= 506 && z >= -146 && z <= 236) {
       const dxIn = Math.min(x - 292, 506 - x);
@@ -2738,8 +4276,46 @@ export class WorldManager {
       return THREE.MathUtils.lerp(-2.2, 1.4, edgeDist / 18);
     }
 
-    // Pinecrest Coastal Forest rolling hills (x < -252, z < 138)
-    if (x < -252 && z < 138) {
+    // New Mega-Borough Plateaus (Avengers Tower, Titan Arena, Mega Airport, Railway Central, Midtown Spires, Harborview, Westgate, Kong)
+    if (
+      (x >= 325 && x <= 470 && z >= -570 && z <= -410) ||   // Avengers Tower Stark Plaza
+      (x >= 545 && x <= 790 && z >= -380 && z <= -130) ||   // Titan Kaiju Battle Arena
+      (x >= 745 && x <= 845 && z >= -275 && z <= -240) ||   // Titan Arena East Autobahn Causeway
+      (x >= -235 && x <= 145 && z >= 180 && z <= 495) ||    // Mega Solana Intl. Airport Dual Runways
+      (x >= -138 && x <= -52 && z >= -280 && z <= -215) ||  // Solana Central Railway Station
+      (x >= -520 && x <= 520 && z >= -1120 && z <= -380) || // Midtown Spire Skyline
+      (x >= 355 && x <= 1110 && z >= 235 && z <= 1010) ||    // Harborview Glass Towers Island
+      (x >= 150 && x <= 400 && z >= 402 && z <= 438) ||      // Harborview Connecting Bridge
+      (x >= 552 && x <= 1128 && z >= -1028 && z <= -432) ||  // Apex Pro Drift Arena
+      (x >= -2620 && x <= -2140 && z >= -9120 && z <= 9120) || // Quantum 10,000 KM/H Hypersonic Track
+      (x >= -2420 && x <= -1680 && ((z >= -48 && z <= 48) || (z >= 1112 && z <= 1208))) || // 10K Track Connectors
+      (x <= -560 && x >= -2120 && z >= -2050 && z <= 2050)   // Westgate, Mach 1000 Salt Flats & Kong Sanctuary
+    ) {
+      return 0;
+    }
+
+    // Golden Coast Yacht Marina Pier walkable surface
+    if (x >= 202 && x <= 246 && z >= 60.5 && z <= 69.5) {
+      return 0.52;
+    }
+
+    // Grand Ring Autobahn Ocean Viaducts & Connectors
+    if (
+      (x >= 818 && x <= 862 && z >= -1290 && z <= 1190) ||
+      (z >= -1282 && z <= -1238 && x >= -1210 && x <= 890) ||
+      (z >= 1138 && z <= 1182 && x >= -1210 && x <= 890) ||
+      (z >= -740 && z <= -700 && x >= 165 && x <= 575)
+    ) {
+      return 0;
+    }
+
+    // Autobahn rounded corner pads
+    if (Math.hypot(x - 840, z + 1260) <= 50 || Math.hypot(x - 840, z - 1160) <= 50) {
+      return 0;
+    }
+
+    // Pinecrest Coastal Forest rolling hills (only in -550..-252, z: -530..138)
+    if (x < -252 && x > -555 && z < 138 && z > -530) {
       return this.forestBaseHeight(x, z);
     }
 
@@ -2791,13 +4367,8 @@ export class WorldManager {
     let rz = z;
     let collided = false;
 
-    const list = insideInterior
-      ? this.interiorColliders.get(insideInterior) || []
-      : this.colliders;
-
-    for (let i = 0; i < list.length; i++) {
-      const c = list[i];
-      if (y + 1.6 < c.minY || y > c.maxY) continue;
+    const testCollider = (c: AABBCollider) => {
+      if (y + 1.6 < c.minY || y > c.maxY) return;
       const closestX = Math.max(c.minX, Math.min(rx, c.maxX));
       const closestZ = Math.max(c.minZ, Math.min(rz, c.maxZ));
       const dx = rx - closestX;
@@ -2822,14 +4393,31 @@ export class WorldManager {
           else rz = c.maxZ + radius;
         }
       }
+    };
+
+    if (insideInterior) {
+      const list = this.interiorColliders.get(insideInterior) || [];
+      for (let i = 0; i < list.length; i++) testCollider(list[i]);
+    } else {
+      // O(1) Spatial Hash Grid Query (only checks surrounding 3x3 cells!)
+      const cgx = Math.floor(rx / this.GRID_CELL);
+      const cgz = Math.floor(rz / this.GRID_CELL);
+      for (let ox = -1; ox <= 1; ox++) {
+        for (let oz = -1; oz <= 1; oz++) {
+          const cell = this.colliderGrid.get((cgx + ox + 512) * 2048 + (cgz + oz + 512));
+          if (!cell) continue;
+          for (let i = 0; i < cell.length; i++) testCollider(cell[i]);
+        }
+      }
     }
 
-    // Expanded Solana Bay bounds (Emerald Cay + North Canyon + wide Pacific airspace)
+    // Huge Mega-Metropolis + Fjordur Archipelago + 18km Quantum 10,000 KM/H Speedway Bounds!
     if (!insideInterior) {
-      const minX = isFlying ? -980 : -610;
-      const maxX = isFlying ? 980 : 548;
-      const minZ = isFlying ? -1050 : -755;
-      const maxZ = isFlying ? 920 : 620;
+      const onQuantumTrack = rx >= -2620 && rx <= -2140;
+      const minX = isFlying ? -2800 : -2540;
+      const maxX = isFlying ? 2800 : 2420;
+      const minZ = onQuantumTrack ? -9040 : isFlying ? -9100 : -2050;
+      const maxZ = onQuantumTrack ? 9040 : isFlying ? 9100 : 2050;
       if (rx < minX) { rx = minX; collided = true; }
       if (rx > maxX) { rx = maxX; collided = true; }
       if (rz < minZ) { rz = minZ; collided = true; }
@@ -2839,29 +4427,558 @@ export class WorldManager {
     return { x: rx, z: rz, collided };
   }
 
-  public update(dt: number, elapsed: number) {
+  /** Fast O(1) spatial-hash obstacle + water clearance check for high-speed zero-collision autopilot */
+  public isCircleClear(x: number, z: number, radius: number, requireDryLand = true): boolean {
+    const onQuantum = x >= -2520 && x <= -2160 && z >= -9020 && z <= 9020;
+    if (!onQuantum && (x < -2480 || x > 2400 || z < -2030 || z > 2030)) return false;
+    const gy = this.groundHeightAt(x, z, null);
+    if (requireDryLand && gy < WATER_LEVEL + 0.18) return false;
+
+    const cgx = Math.floor(x / this.GRID_CELL);
+    const cgz = Math.floor(z / this.GRID_CELL);
+    const rSq = radius * radius;
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const cell = this.colliderGrid.get((cgx + ox + 512) * 2048 + (cgz + oz + 512));
+        if (!cell) continue;
+        for (let i = 0; i < cell.length; i++) {
+          const c = cell[i];
+          if (gy + 1.8 < c.minY || gy > c.maxY) continue;
+          const closestX = Math.max(c.minX, Math.min(x, c.maxX));
+          const closestZ = Math.max(c.minZ, Math.min(z, c.maxZ));
+          const dx = x - closestX;
+          const dz = z - closestZ;
+          if (dx * dx + dz * dz < rSq) {
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  /** Checks whether a straight driving corridor between two points is completely free of obstacles and deep water */
+  public isSegmentClear(
+    x0: number,
+    z0: number,
+    x1: number,
+    z1: number,
+    radius: number,
+    requireDryLand = true,
+    stepMeters = 5.0
+  ): boolean {
+    const dist = Math.hypot(x1 - x0, z1 - z0);
+    if (dist < 0.5) return this.isCircleClear(x1, z1, radius, requireDryLand);
+    const steps = Math.max(2, Math.ceil(dist / stepMeters));
+    for (let i = 1; i <= steps; i++) {
+      const t = i / steps;
+      const sx = x0 + (x1 - x0) * t;
+      const sz = z0 + (z1 - z0) * t;
+      if (!this.isCircleClear(sx, sz, radius, requireDryLand)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Finds the nearest obstacle-free dry ground spot near a marked map coordinate */
+  public findNearestClearPoint(x: number, z: number, radius = 3.2, maxSearchRadius = 72): { x: number; z: number } {
+    const cx = THREE.MathUtils.clamp(x, -2040, 1900);
+    const cz = THREE.MathUtils.clamp(z, -1980, 1980);
+    if (this.isCircleClear(cx, cz, radius, true)) return { x: cx, z: cz };
+
+    for (let r = 6; r <= maxSearchRadius; r += 6) {
+      const samples = Math.max(12, Math.round((Math.PI * 2 * r) / 8));
+      for (let i = 0; i < samples; i++) {
+        const a = (i / samples) * Math.PI * 2;
+        const tx = cx + Math.cos(a) * r;
+        const tz = cz + Math.sin(a) * r;
+        if (this.isCircleClear(tx, tz, radius, true)) {
+          return { x: tx, z: tz };
+        }
+      }
+    }
+    return { x: cx, z: cz };
+  }
+
+  /**
+   * O(1) Spatial-hash lookup for rooftop elevation (Spider-Man rooftop perch + King Kong rooftop leaps!).
+   */
+  public getBuildingRoofHeightAt(x: number, z: number, currentY: number): number {
+    let bestY = -999;
+    const cgx = Math.floor(x / this.GRID_CELL);
+    const cgz = Math.floor(z / this.GRID_CELL);
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const cell = this.buildingGrid.get((cgx + ox + 512) * 2048 + (cgz + oz + 512));
+        if (!cell) continue;
+        for (let i = 0; i < cell.length; i++) {
+          const b = cell[i];
+          const hw = b.w * 0.5 + 0.45;
+          const hd = b.d * 0.5 + 0.45;
+          if (x >= b.x - hw && x <= b.x + hw && z >= b.z - hd && z <= b.z + hd) {
+            const roofY = b.h + 0.85;
+            if (currentY >= roofY - 2.2 && roofY > bestY) {
+              bestY = roofY;
+            }
+          }
+        }
+      }
+    }
+    return bestY;
+  }
+
+  /**
+   * O(1) Spatial-hash nearest vertical wall lookup for Spider-Man wall-sticking & climbing.
+   */
+  public findNearestWall(x: number, y: number, z: number, maxDist = 1.25): WallSurfaceHit | null {
+    let best: WallSurfaceHit | null = null;
+    const cgx = Math.floor(x / this.GRID_CELL);
+    const cgz = Math.floor(z / this.GRID_CELL);
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const cell = this.buildingGrid.get((cgx + ox + 512) * 2048 + (cgz + oz + 512));
+        if (!cell) continue;
+        for (let i = 0; i < cell.length; i++) {
+          const b = cell[i];
+          if (y > b.h + 0.9 || y < -1.0) continue;
+          const minX = b.x - b.w * 0.5 - 0.35;
+          const maxX = b.x + b.w * 0.5 + 0.35;
+          const minZ = b.z - b.d * 0.5 - 0.35;
+          const maxZ = b.z + b.d * 0.5 + 0.35;
+          if (x < minX - maxDist || x > maxX + maxDist || z < minZ - maxDist || z > maxZ + maxDist) continue;
+
+          const cx = Math.max(minX, Math.min(x, maxX));
+          const cz = Math.max(minZ, Math.min(z, maxZ));
+          const dx = x - cx;
+          const dz = z - cz;
+          const dist = Math.hypot(dx, dz);
+          if (dist > maxDist) continue;
+
+          let nx = 0;
+          let nz = 0;
+          let wallX = cx;
+          let wallZ = cz;
+          if (dist > 0.001) {
+            if (Math.abs(dx) >= Math.abs(dz)) {
+              nx = dx >= 0 ? 1 : -1;
+              wallX = nx > 0 ? maxX : minX;
+              wallZ = THREE.MathUtils.clamp(z, minZ + 0.5, maxZ - 0.5);
+            } else {
+              nz = dz >= 0 ? 1 : -1;
+              wallZ = nz > 0 ? maxZ : minZ;
+              wallX = THREE.MathUtils.clamp(x, minX + 0.5, maxX - 0.5);
+            }
+          } else {
+            const dL = Math.abs(x - minX);
+            const dR = Math.abs(maxX - x);
+            const dT = Math.abs(z - minZ);
+            const dB = Math.abs(maxZ - z);
+            const m = Math.min(dL, dR, dT, dB);
+            if (m === dL) { nx = -1; wallX = minX; wallZ = z; }
+            else if (m === dR) { nx = 1; wallX = maxX; wallZ = z; }
+            else if (m === dT) { nz = -1; wallZ = minZ; wallX = x; }
+            else { nz = 1; wallZ = maxZ; wallX = x; }
+          }
+
+          if (!best || dist < best.dist) {
+            best = { building: b, nx, nz, wallX, wallZ, topY: b.h + 0.85, dist };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Fast O(1) spatial-hash nearest vertical climbable surface lookup across ALL buildings and static AABB colliders
+   * (skyscrapers, cliffs, towers, bridges) for Rock Drake wall-latching and climbing.
+   */
+  public findNearestClimbableSurface(
+    x: number,
+    y: number,
+    z: number,
+    maxDist = 3.2
+  ): SurfaceRayHit | null {
+    let best: SurfaceRayHit | null = null;
+    const cgx = Math.floor(x / this.GRID_CELL);
+    const cgz = Math.floor(z / this.GRID_CELL);
+    const pad = 0.15;
+
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oz = -1; oz <= 1; oz++) {
+        const cell = this.colliderGrid.get((cgx + ox + 512) * 2048 + (cgz + oz + 512));
+        if (!cell) continue;
+        for (let i = 0; i < cell.length; i++) {
+          const c = cell[i];
+          const height = c.maxY - c.minY;
+          if (height < 2.6) continue;
+          if (y < c.minY - 0.8 || y > c.maxY + 0.6) continue;
+
+          const minX = c.minX - pad;
+          const maxX = c.maxX + pad;
+          const minZ = c.minZ - pad;
+          const maxZ = c.maxZ + pad;
+          if (x < minX - maxDist || x > maxX + maxDist || z < minZ - maxDist || z > maxZ + maxDist) continue;
+
+          const cx = Math.max(minX, Math.min(x, maxX));
+          const cz = Math.max(minZ, Math.min(z, maxZ));
+          const dx = x - cx;
+          const dz = z - cz;
+          const dist = Math.hypot(dx, dz);
+          if (dist > maxDist) continue;
+
+          let nx = 0;
+          let nz = 0;
+          let wallX = cx;
+          let wallZ = cz;
+          if (dist > 0.001) {
+            if (Math.abs(dx) >= Math.abs(dz)) {
+              nx = dx >= 0 ? 1 : -1;
+              wallX = nx > 0 ? maxX : minX;
+              wallZ = THREE.MathUtils.clamp(z, minZ + 0.25, maxZ - 0.25);
+            } else {
+              nz = dz >= 0 ? 1 : -1;
+              wallZ = nz > 0 ? maxZ : minZ;
+              wallX = THREE.MathUtils.clamp(x, minX + 0.25, maxX - 0.25);
+            }
+          } else {
+            const dL = Math.abs(x - minX);
+            const dR = Math.abs(maxX - x);
+            const dT = Math.abs(z - minZ);
+            const dB = Math.abs(maxZ - z);
+            const m = Math.min(dL, dR, dT, dB);
+            if (m === dL) { nx = -1; wallX = minX; wallZ = z; }
+            else if (m === dR) { nx = 1; wallX = maxX; wallZ = z; }
+            else if (m === dT) { nz = -1; wallZ = minZ; wallX = x; }
+            else { nz = 1; wallZ = maxZ; wallX = x; }
+          }
+
+          if (!best || dist < best.distance) {
+            best = {
+              point: new THREE.Vector3(wallX, THREE.MathUtils.clamp(y, c.minY + 0.4, c.maxY - 0.2), wallZ),
+              normal: new THREE.Vector3(nx, 0, nz),
+              distance: dist,
+              isWall: true,
+              topY: c.maxY + 0.15,
+              minX,
+              maxX,
+              minZ,
+              maxZ,
+            };
+          }
+        }
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Fast analytical 3D raycast against spatial-hashed building/cliff AABBs and the world heightfield.
+   * Powers the Rock Drake's camera-center Target Dash reticle and wall-latch pounce!
+   */
+  public raycastSurface(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    minRange = 4.5,
+    maxRange = 88
+  ): SurfaceRayHit | null {
+    const ox = origin.x;
+    const oy = origin.y;
+    const oz = origin.z;
+    const dx = dir.x;
+    const dy = dir.y;
+    const dz = dir.z;
+
+    const invX = Math.abs(dx) > 1e-6 ? 1 / dx : 1e9;
+    const invY = Math.abs(dy) > 1e-6 ? 1 / dy : 1e9;
+    const invZ = Math.abs(dz) > 1e-6 ? 1 / dz : 1e9;
+
+    let bestT = maxRange;
+    let bestHit: SurfaceRayHit | null = null;
+
+    // 1. Walk spatial-hash cells covered by the ray bounding box
+    const endX = ox + dx * maxRange;
+    const endZ = oz + dz * maxRange;
+    const minGX = Math.floor(Math.min(ox, endX) / this.GRID_CELL) - 1;
+    const maxGX = Math.floor(Math.max(ox, endX) / this.GRID_CELL) + 1;
+    const minGZ = Math.floor(Math.min(oz, endZ) / this.GRID_CELL) - 1;
+    const maxGZ = Math.floor(Math.max(oz, endZ) / this.GRID_CELL) + 1;
+
+    for (let gx = minGX; gx <= maxGX; gx++) {
+      for (let gz = minGZ; gz <= maxGZ; gz++) {
+        const cell = this.colliderGrid.get((gx + 512) * 2048 + (gz + 512));
+        if (!cell) continue;
+        for (let i = 0; i < cell.length; i++) {
+          const c = cell[i];
+          if (c.maxY - c.minY < 1.2) continue;
+
+          const tx1 = (c.minX - ox) * invX;
+          const tx2 = (c.maxX - ox) * invX;
+          let tmin = Math.min(tx1, tx2);
+          let tmax = Math.max(tx1, tx2);
+          let hitAxis = 0; // 0 = X, 1 = Y, 2 = Z
+
+          const ty1 = (c.minY - oy) * invY;
+          const ty2 = (c.maxY - oy) * invY;
+          const tymin = Math.min(ty1, ty2);
+          const tymax = Math.max(ty1, ty2);
+          if (tymin > tmin) {
+            tmin = tymin;
+            hitAxis = 1;
+          }
+          if (tymax < tmax) tmax = tymax;
+
+          const tz1 = (c.minZ - oz) * invZ;
+          const tz2 = (c.maxZ - oz) * invZ;
+          const tzmin = Math.min(tz1, tz2);
+          const tzmax = Math.max(tz1, tz2);
+          if (tzmin > tmin) {
+            tmin = tzmin;
+            hitAxis = 2;
+          }
+          if (tzmax < tmax) tmax = tzmax;
+
+          if (tmax >= Math.max(0, tmin) && tmin >= minRange && tmin < bestT) {
+            bestT = tmin;
+            const nx = hitAxis === 0 ? (dx > 0 ? -1 : 1) : 0;
+            const ny = hitAxis === 1 ? (dy > 0 ? -1 : 1) : 0;
+            const nz = hitAxis === 2 ? (dz > 0 ? -1 : 1) : 0;
+            const isWall = hitAxis !== 1 && c.maxY - c.minY >= 2.6;
+            bestHit = {
+              point: new THREE.Vector3(ox + dx * tmin, oy + dy * tmin, oz + dz * tmin),
+              normal: new THREE.Vector3(nx, ny, nz),
+              distance: tmin,
+              isWall,
+              topY: c.maxY + 0.15,
+              minX: c.minX,
+              maxX: c.maxX,
+              minZ: c.minZ,
+              maxZ: c.maxZ,
+            };
+          }
+        }
+      }
+    }
+
+    // 2. March against world terrain heightfield (only up to bestT!)
+    const step = 2.0;
+    let prevT = minRange;
+    let prevDiff = oy + dy * prevT - this.groundHeightAt(ox + dx * prevT, oz + dz * prevT, null);
+    for (let t = minRange + step; t <= bestT; t += step) {
+      const sx = ox + dx * t;
+      const sy = oy + dy * t;
+      const sz = oz + dz * t;
+      const gy = this.groundHeightAt(sx, sz, null);
+      const diff = sy - gy;
+      if (diff <= 0 && prevDiff > 0) {
+        // Binary refine intersection along terrain
+        let lo = prevT;
+        let hi = t;
+        for (let k = 0; k < 5; k++) {
+          const mid = (lo + hi) * 0.5;
+          const mgy = this.groundHeightAt(ox + dx * mid, oz + dz * mid, null);
+          if (oy + dy * mid - mgy > 0) lo = mid;
+          else hi = mid;
+        }
+        const hitT = (lo + hi) * 0.5;
+        const hx = ox + dx * hitT;
+        const hz = oz + dz * hitT;
+        const hy = this.groundHeightAt(hx, hz, null);
+        // Reject deep ocean water surface so we target solid dry land / cliffs
+        if (hy >= WATER_LEVEL + 0.05) {
+          const eps = 1.2;
+          const hL = this.groundHeightAt(hx - eps, hz, null);
+          const hR = this.groundHeightAt(hx + eps, hz, null);
+          const hD = this.groundHeightAt(hx, hz - eps, null);
+          const hU = this.groundHeightAt(hx, hz + eps, null);
+          const normal = new THREE.Vector3(hL - hR, 2 * eps, hD - hU).normalize();
+          const isSteepCliff = normal.y < 0.52;
+          bestHit = {
+            point: new THREE.Vector3(hx, hy, hz),
+            normal,
+            distance: hitT,
+            isWall: isSteepCliff,
+            topY: hy + 12,
+            minX: hx - 20,
+            maxX: hx + 20,
+            minZ: hz - 20,
+            maxZ: hz + 20,
+          };
+          bestT = hitT;
+        }
+        break;
+      }
+      prevT = t;
+      prevDiff = diff;
+    }
+
+    return bestHit;
+  }
+
+  /**
+   * O(1) Spatial-hash 3D web anchor finder for Spider-Man web-swinging & zipping (also targets King Kong's shoulder!).
+   */
+  public findWebAnchor(
+    origin: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxRange = 95,
+    kongTarget?: THREE.Vector3 | null,
+    preferSwingHeight = true
+  ): THREE.Vector3 {
+    let bestPoint: THREE.Vector3 | null = null;
+    let bestScore = -9999;
+
+    // Allow web-zipping directly onto King Kong's shoulder!
+    if (kongTarget) {
+      const toK = kongTarget.clone().sub(origin);
+      const d = toK.length();
+      if (d > 5 && d < maxRange + 15) {
+        const dot = toK.normalize().dot(dir);
+        if (dot > 0.38) {
+          bestPoint = kongTarget.clone();
+          bestScore = dot * 130 - d * 0.35;
+        }
+      }
+    }
+
+    const cgx = Math.floor(origin.x / this.GRID_CELL);
+    const cgz = Math.floor(origin.z / this.GRID_CELL);
+    const cellRadius = Math.ceil(maxRange / this.GRID_CELL);
+    for (let ox = -cellRadius; ox <= cellRadius; ox++) {
+      for (let oz = -cellRadius; oz <= cellRadius; oz++) {
+        const cell = this.buildingGrid.get((cgx + ox + 512) * 2048 + (cgz + oz + 512));
+        if (!cell) continue;
+        for (let i = 0; i < cell.length; i++) {
+          const b = cell[i];
+          if (b.h < 6) continue;
+          const dx = b.x - origin.x;
+          const dz = b.z - origin.z;
+          const distXZ = Math.hypot(dx, dz);
+          if (distXZ > maxRange || distXZ < 4) continue;
+
+          const anchorY = preferSwingHeight
+            ? Math.min(b.h + 0.4, Math.max(origin.y + 14, b.h * 0.88))
+            : Math.min(b.h + 0.85, Math.max(origin.y + 4, b.h * 0.74));
+
+          const halfW = b.w * 0.5;
+          const halfD = b.d * 0.5;
+          const edgeX = THREE.MathUtils.clamp(origin.x + dir.x * distXZ * 0.65, b.x - halfW, b.x + halfW);
+          const edgeZ = THREE.MathUtils.clamp(origin.z + dir.z * distXZ * 0.65, b.z - halfD, b.z + halfD);
+          const vx = edgeX - origin.x;
+          const vy = anchorY - origin.y;
+          const vz = edgeZ - origin.z;
+          const dist = Math.hypot(vx, vy, vz);
+          if (dist < 6 || dist > maxRange) continue;
+          const dot = (vx * dir.x + vy * dir.y + vz * dir.z) / dist;
+          if (dot < 0.12) continue;
+
+          const heightBonus = preferSwingHeight ? Math.min(28, (anchorY - origin.y) * 0.9) : 12;
+          const score = dot * 100 + heightBonus - Math.abs(dist - 36) * 0.55;
+          if (score > bestScore) {
+            bestScore = score;
+            bestPoint = new THREE.Vector3(edgeX, anchorY, edgeZ);
+          }
+        }
+      }
+    }
+
+    if (bestPoint) return bestPoint;
+
+    return new THREE.Vector3(
+      origin.x + dir.x * 32,
+      Math.max(origin.y + 24, 28),
+      origin.z + dir.z * 32
+    );
+  }
+
+  public update(dt: number, elapsed: number, focusX = 0, focusZ = 0) {
+    // Gentle pulse on mission/waypoint rings
+    if (this.missionBeacon.visible) {
+      const s = 1 + Math.sin(elapsed * 3.5) * 0.12;
+      this.missionBeacon.scale.set(s, 1, s);
+    }
+    if (this.waypointBeacon.visible) {
+      const s = 1 + Math.cos(elapsed * 3.0) * 0.12;
+      this.waypointBeacon.scale.set(s, 1, s);
+    }
+
+    // Animate interiors only when inside a building, and skip all outdoor world animations!
+    if (this.interiorGroup.visible) {
+      if (this.clubLights.length >= 2) {
+        this.clubLights[0].position.x = Math.sin(elapsed * 2.6) * 5;
+        this.clubLights[1].position.x = -Math.sin(elapsed * 2.2) * 5;
+        this.clubLights[0].intensity = 18 + Math.sin(elapsed * 6.5) * 10;
+        this.clubLights[1].intensity = 18 + Math.cos(elapsed * 6.5) * 10;
+        for (let i = 0; i < this.clubDancers.length; i++) {
+          animateCharacterRig(this.clubDancers[i], elapsed * 2.1 + i * 1.4, 0, {
+            crouching: false,
+            swimming: false,
+            aiming: false,
+            jumping: false,
+            emote: 'dance',
+          });
+        }
+      }
+      if (this.hospitalNpcs.length > 0) {
+        for (let i = 0; i < this.hospitalNpcs.length; i++) {
+          const hn = this.hospitalNpcs[i];
+          const t = elapsed + hn.phase;
+          if (hn.role === 'surgeon') {
+            hn.rig.rightArm.rotation.x = -0.95 + Math.sin(t * 2.4) * 0.14;
+            hn.rig.leftArm.rotation.x = -0.88 + Math.cos(t * 2.1) * 0.12;
+            hn.rig.headGroup.rotation.x = 0.22 + Math.sin(t * 1.1) * 0.05;
+            hn.rig.headGroup.rotation.y = Math.sin(t * 0.7) * 0.12;
+          } else if (hn.role === 'doctor') {
+            hn.rig.rightArm.rotation.x = -0.52 + Math.sin(t * 1.6) * 0.08;
+            hn.rig.headGroup.rotation.y = Math.sin(t * 0.85) * 0.22;
+            hn.rig.chestPivot.position.y = 0.84 + Math.sin(t * 1.8) * 0.012;
+          } else if (hn.role === 'nurse') {
+            hn.rig.rightArm.rotation.x = -0.35 + Math.sin(t * 2.1) * 0.14;
+            hn.rig.leftArm.rotation.x = -0.25 + Math.cos(t * 1.9) * 0.1;
+            hn.rig.headGroup.rotation.y = Math.sin(t * 0.95) * 0.28;
+          } else if (hn.role === 'waiting_seated') {
+            hn.rig.headGroup.rotation.y = Math.sin(t * 0.55) * 0.24;
+            hn.rig.chestPivot.rotation.x = 0.06 + Math.sin(t * 1.2) * 0.02;
+          } else {
+            hn.rig.headGroup.rotation.y = Math.sin(t * 0.65) * 0.26;
+            hn.rig.chestPivot.position.y = 0.84 + Math.sin(t * 1.5) * 0.014;
+          }
+        }
+      }
+      return;
+    }
+
     this.waterUniforms.uTime.value = elapsed;
     this.roadUniforms.uTime.value = elapsed;
     this.textures.waterNormal.offset.x = (elapsed * 0.036) % 1;
     this.textures.waterNormal.offset.y = (elapsed * 0.024) % 1;
 
     // Animated Military Radar, Lighthouse Beacon, Watchtower Searchlights & North Canyon Wind Turbines
-    if (this.radarDish) {
+    if (this.radarDish && focusZ > 40 && Math.abs(focusX) < 380) {
       this.radarDish.rotation.y += dt * 0.9;
     }
-    if (this.lighthouseBeam) {
+    if (this.lighthouseBeam && focusX > -80 && focusZ > 100) {
       this.lighthouseBeam.rotation.y += dt * 0.85;
     }
-    for (let i = 0; i < this.watchtowerBeams.length; i++) {
-      this.watchtowerBeams[i].rotation.y = Math.sin(elapsed * 0.7 + i * 1.5) * 1.1;
+    if (focusX < -100 && focusZ > 60) {
+      for (let i = 0; i < this.watchtowerBeams.length; i++) {
+        this.watchtowerBeams[i].rotation.y = Math.sin(elapsed * 0.7 + i * 1.5) * 1.1;
+      }
     }
-    for (let i = 0; i < this.windTurbineBlades.length; i++) {
-      this.windTurbineBlades[i].rotation.z -= dt * (1.55 + (i % 3) * 0.32);
+    if (focusZ < 160 && focusX < 420) {
+      for (let i = 0; i < this.windTurbineBlades.length; i++) {
+        this.windTurbineBlades[i].rotation.z -= dt * (1.55 + (i % 3) * 0.32);
+      }
     }
 
-    // Buoyant Floating Sailboats & Coastal Yachts riding live ocean swells
+    // Buoyant Floating Sailboats & Coastal Yachts riding live ocean swells (only near player)
+    const boatCullSq = 420 * 420;
     for (let i = 0; i < this.floatingBoats.length; i++) {
       const b = this.floatingBoats[i];
+      const bdx = b.baseX - focusX;
+      const bdz = b.baseZ - focusZ;
+      if (bdx * bdx + bdz * bdz > boatCullSq) continue;
       const waveY = this.getWaterSurfaceHeightAt(b.baseX, b.baseZ);
       const waveFront = this.getWaterSurfaceHeightAt(b.baseX + Math.sin(b.baseYaw) * 3.5, b.baseZ + Math.cos(b.baseYaw) * 3.5);
       const waveSide = this.getWaterSurfaceHeightAt(b.baseX + Math.cos(b.baseYaw) * 2.2, b.baseZ - Math.sin(b.baseYaw) * 2.2);
@@ -2876,56 +4993,71 @@ export class WorldManager {
       this.trafficTimer = 0;
       this.nsGreen = !this.nsGreen;
       for (const s of this.trafficSignals) {
-        (s.meshNSGreen.material as THREE.MeshStandardMaterial).emissiveIntensity = this.nsGreen ? 1.8 : 0;
-        (s.meshNSRed.material as THREE.MeshStandardMaterial).emissiveIntensity = this.nsGreen ? 0 : 1.8;
-        (s.meshEWGreen.material as THREE.MeshStandardMaterial).emissiveIntensity = this.nsGreen ? 0 : 1.8;
-        (s.meshEWRed.material as THREE.MeshStandardMaterial).emissiveIntensity = this.nsGreen ? 1.8 : 0;
+        (s.meshNSGreen.material as THREE.MeshStandardMaterial).emissiveIntensity = this.nsGreen ? 2.1 : 0;
+        (s.meshNSRed.material as THREE.MeshStandardMaterial).emissiveIntensity = this.nsGreen ? 0 : 2.1;
+        (s.meshEWGreen.material as THREE.MeshStandardMaterial).emissiveIntensity = this.nsGreen ? 0 : 2.1;
+        (s.meshEWRed.material as THREE.MeshStandardMaterial).emissiveIntensity = this.nsGreen ? 2.1 : 0;
       }
     }
 
-    // Gentle pulse on mission/waypoint rings
-    if (this.missionBeacon.visible) {
-      const s = 1 + Math.sin(elapsed * 3.5) * 0.12;
-      this.missionBeacon.scale.set(s, 1, s);
-    }
-    if (this.waypointBeacon.visible) {
-      const s = 1 + Math.cos(elapsed * 3.0) * 0.12;
-      this.waypointBeacon.scale.set(s, 1, s);
-    }
-
-    // Animate rolling Golden Coast shoreline surf waves washing smoothly onto the wet sand
+    // Animate rolling Golden Coast shoreline surf waves when near coastline
     this.palmWindUniforms.uTime.value = elapsed;
-    for (let i = 0; i < this.surfWaves.length; i++) {
-      const sw = this.surfWaves[i];
-      const progress = (elapsed * sw.speed + sw.phase) % 1;
-      // Travel shoreward from x = 238 -> x = 213.5, curling slightly higher mid-surf, then flattening into foam wash
-      const xPos = THREE.MathUtils.lerp(238, 213.5, progress);
-      const crestLift = Math.sin(progress * Math.PI) * 0.32;
-      const alpha = progress < 0.15 ? progress / 0.15 : progress > 0.72 ? (1 - progress) / 0.28 : 1;
-      sw.mesh.position.set(xPos, WATER_LEVEL + 0.04 + crestLift * 0.55, sw.zCenter + Math.sin(elapsed * 0.4 + i) * 1.5);
-      sw.mesh.scale.set(2.2 + progress * 2.1, 0.22 + crestLift * 0.85, 1);
-      sw.mat.opacity = alpha * 0.52;
+    if (focusX > -120 && focusX < 560 && Math.abs(focusZ) < 520) {
+      for (let i = 0; i < this.surfWaves.length; i++) {
+        const sw = this.surfWaves[i];
+        const progress = (elapsed * sw.speed + sw.phase) % 1;
+        const xPos = THREE.MathUtils.lerp(238, 213.5, progress);
+        const crestLift = Math.sin(progress * Math.PI) * 0.32;
+        const alpha = progress < 0.15 ? progress / 0.15 : progress > 0.72 ? (1 - progress) / 0.28 : 1;
+        sw.mesh.position.set(xPos, WATER_LEVEL + 0.04 + crestLift * 0.55, sw.zCenter + Math.sin(elapsed * 0.4 + i) * 1.5);
+        sw.mesh.scale.set(2.2 + progress * 2.1, 0.22 + crestLift * 0.85, 1);
+        sw.mat.opacity = alpha * 0.52;
+      }
     }
 
-    // Animate Club Mirage disco lights & live dancing crowd!
-    if (this.interiorGroup.visible && this.clubLights.length >= 2) {
-      this.clubLights[0].position.x = Math.sin(elapsed * 2.6) * 5;
-      this.clubLights[1].position.x = -Math.sin(elapsed * 2.2) * 5;
-      this.clubLights[0].intensity = 18 + Math.sin(elapsed * 6.5) * 10;
-      this.clubLights[1].intensity = 18 + Math.cos(elapsed * 6.5) * 10;
-      for (let i = 0; i < this.clubDancers.length; i++) {
-        animateCharacterRig(this.clubDancers[i], elapsed * 2.1 + i * 1.4, 0, {
-          crouching: false,
-          swimming: false,
-          aiming: false,
-          jumping: false,
-          emote: 'dance',
-        });
-      }
+    // Animate Burj Khalifa fountains, landmark beacons, Kerala houseboats, Leonida wildlife & Fjordur waterfalls/runestones
+    if (Math.abs(focusX) < 750 && Math.abs(focusZ) < 750) {
+      this.landmarks?.update(elapsed);
+    }
+    if (focusX > 460 && focusZ > -680 && focusZ < 580) {
+      this.keralaRegion?.update(elapsed);
+    }
+    this.leonidaExpansion?.update(dt, elapsed, focusX, focusZ);
+    if (focusX > 700 && focusZ < -120) {
+      this.fjordurRegion?.update(dt, elapsed);
+    }
+
+    // Animate Dual Express Trains gliding smoothly along Solana Central <-> Kochi Railway Viaduct
+    for (let i = 0; i < this.expressTrains.length; i++) {
+      const tr = this.expressTrains[i];
+      tr.t = (tr.t + dt * tr.speed) % 1;
+      const pingPong = tr.t < 0.5 ? tr.t * 2 : (1 - tr.t) * 2;
+      const xPos = tr.dir === 1
+        ? THREE.MathUtils.lerp(-220, 1135, pingPong)
+        : THREE.MathUtils.lerp(1135, -220, pingPong);
+      tr.group.position.x = xPos;
+      const goingEast = (tr.dir === 1 && tr.t < 0.5) || (tr.dir === -1 && tr.t >= 0.5);
+      tr.group.rotation.y = goingEast ? 0 : Math.PI;
+    }
+
+    // Animate Overhead Circling Airport Airliners
+    for (let i = 0; i < this.overheadPlanes.length; i++) {
+      const pl = this.overheadPlanes[i];
+      const ang = elapsed * pl.speed + pl.phase;
+      const nx = pl.cx + Math.cos(ang) * pl.rx;
+      const nz = pl.cz + Math.sin(ang) * pl.rz;
+      const tx = -Math.sin(ang) * pl.rx * Math.sign(pl.speed);
+      const tz = Math.cos(ang) * pl.rz * Math.sign(pl.speed);
+      pl.group.position.set(nx, pl.alt + Math.sin(elapsed * 0.7 + pl.phase) * 3.5, nz);
+      pl.group.rotation.set(0, Math.atan2(tx, tz) - Math.PI / 2, pl.speed > 0 ? -0.18 : 0.18);
     }
   }
 
   public dispose() {
+    this.landmarks?.dispose();
+    this.keralaRegion?.dispose();
+    this.leonidaExpansion?.dispose();
+    this.fjordurRegion?.dispose();
     this.disposableGeos.forEach((g) => g.dispose());
     this.disposableMats.forEach((m) => m.dispose());
     this.disposableTex.forEach((t) => t.dispose());
